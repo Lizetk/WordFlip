@@ -6,7 +6,9 @@
     settings: "wordflip.settings.v1",
     meta: "wordflip.meta.v1",
     sync: "wordflip.sync.v1",
-    schedule: "wordflip.schedule.v1"
+    schedule: "wordflip.schedule.v1",
+    memory: "wordflip.memory.v1",
+    arena: "wordflip.arena.v1"
   };
 
   const GIST_FILE = "wordflip-data.json";
@@ -31,10 +33,33 @@
     { english: "courage", russian: "смелость" }
   ];
 
+  const SKINS = ["classic", "neon", "terminal"];
+
+  // Заглушки для тестов: нужны, когда в колоде меньше четырёх слов.
+  const DECOY_EN = [
+    "lantern", "harbor", "willow", "thunder", "velvet", "meadow",
+    "compass", "glacier", "marble", "orbit", "pepper", "saddle",
+    "tunnel", "violet", "wander", "breeze", "cinder", "dolphin"
+  ];
+  const DECOY_RU = [
+    "фонарь", "гавань", "ива", "гром", "бархат", "луг",
+    "компас", "ледник", "мрамор", "орбита", "перец", "седло",
+    "тоннель", "фиалка", "бродить", "бриз", "пепел", "дельфин"
+  ];
+
+  const SMART_MODE_LABELS = {
+    meaning: "Смысл и сборка",
+    assoc: "Ассоциации",
+    focus: "Умный фокус"
+  };
+
+  const ARENA_DURATION = 60;
+  const ARENA_LIVES = 3;
+
   const state = {
     words: [],
     mode: "en",
-    theme: "auto",
+    skin: "classic",
     query: "",
     view: "cards",
     flipped: new Set(),
@@ -57,6 +82,37 @@
       search: "",
       listLimit: 100
     },
+    memory: {},
+    smart: {
+      mode: "meaning",
+      question: null,
+      answerState: "",
+      selected: "",
+      hintVisible: false,
+      revealTranslation: false,
+      build: [],
+      associationDraft: "",
+      session: { correct: 0, wrong: 0, streak: 0 },
+      lastId: ""
+    },
+    arena: {
+      phase: "idle",
+      score: 0,
+      combo: 0,
+      maxCombo: 0,
+      lives: ARENA_LIVES,
+      timeLeft: ARENA_DURATION,
+      question: null,
+      locked: false,
+      selected: "",
+      answerState: "",
+      correctCount: 0,
+      totalAnswered: 0,
+      paused: false,
+      records: [],
+      lastRecord: null,
+      lastReason: ""
+    },
     pendingImport: [],
     importStep: 1,
     sync: {
@@ -75,6 +131,8 @@
   let pushTimer = null;
   let schedulePushTimer = null;
   let lastScheduleDay = "";
+  let arenaTimer = null;
+  let arenaNextTimer = null;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
@@ -85,12 +143,13 @@
   function init() {
     cacheElements();
     loadState();
+    pruneMemory();
     bindSpeechVoices();
     primePuterAuth();
     lastScheduleDay = todayKey();
     ensureDailyPlan();
     bindEvents();
-    applyTheme();
+    applySkin();
     renderMode();
     renderViews();
     updateDetection();
@@ -134,6 +193,8 @@
     const rawMeta = storageGet(KEYS.meta);
     const rawSync = storageGet(KEYS.sync);
     const rawSchedule = storageGet(KEYS.schedule);
+    const rawMemory = storageGet(KEYS.memory);
+    const rawArena = storageGet(KEYS.arena);
 
     if (rawWords === null) {
       state.words = normalizeWordList(
@@ -160,8 +221,13 @@
         if (settings.mode === "en" || settings.mode === "ru") {
           state.mode = settings.mode;
         }
-        if (settings.theme === "auto" || settings.theme === "light" || settings.theme === "dark") {
-          state.theme = settings.theme;
+        // Миграция со старой схемы «светлая/тёмная/системная» и удалённого
+        // скина: остаёмся на тёмной базе classic.
+        if (SKINS.indexOf(settings.skin) !== -1) {
+          state.skin = settings.skin;
+        } else if (settings.theme === "dark" || settings.theme === "light" || settings.theme === "auto" || settings.skin) {
+          state.skin = "classic";
+          saveSettings();
         }
       } catch (error) {
         console.warn("Повреждённые настройки:", error);
@@ -195,6 +261,8 @@
     }
 
     loadScheduleState(rawSchedule);
+    loadMemoryState(rawMemory);
+    loadArenaState(rawArena);
   }
 
   function persistWords() {
@@ -208,7 +276,7 @@
   function saveSettings() {
     storageSet(
       KEYS.settings,
-      JSON.stringify({ mode: state.mode, theme: state.theme })
+      JSON.stringify({ mode: state.mode, skin: state.skin })
     );
   }
 
@@ -868,7 +936,7 @@
   function cacheElements() {
     els = {
       modeButtons: Array.prototype.slice.call(document.querySelectorAll(".mode-switch button")),
-      themeToggle: document.getElementById("theme-toggle"),
+      skinButtons: Array.prototype.slice.call(document.querySelectorAll(".skin-switch__btn")),
       syncOpen: document.getElementById("sync-open"),
       syncDot: document.querySelector(".sync-dot"),
 
@@ -923,6 +991,32 @@
       scheduleSearch: document.getElementById("schedule-search"),
       scheduleList: document.getElementById("schedule-list"),
       scheduleMore: document.getElementById("schedule-more"),
+
+      viewSmart: document.getElementById("view-smart"),
+      smartBar: document.getElementById("smart-bar"),
+      smartStage: document.getElementById("smart-stage"),
+      smartEmpty: document.getElementById("smart-empty"),
+      smartEmptyAction: document.getElementById("smart-empty-action"),
+      smartCount: document.getElementById("smart-count"),
+      smartSub: document.getElementById("smart-sub"),
+      smartProgress: document.getElementById("smart-progress"),
+      smartProgressBar: document.getElementById("smart-progress-bar"),
+      smartModes: Array.prototype.slice.call(
+        document.querySelectorAll("[data-smart-mode]")
+      ),
+      smartReset: document.getElementById("smart-reset"),
+
+      viewArena: document.getElementById("view-arena"),
+      arenaHud: document.getElementById("arena-hud"),
+      arenaStage: document.getElementById("arena-stage"),
+      arenaEmpty: document.getElementById("arena-empty"),
+      arenaEmptyAction: document.getElementById("arena-empty-action"),
+      arenaScore: document.getElementById("arena-score"),
+      arenaCombo: document.getElementById("arena-combo"),
+      arenaLives: document.getElementById("arena-lives"),
+      arenaTimer: document.getElementById("arena-timer"),
+      arenaTimerProgress: document.getElementById("arena-timer-progress"),
+      arenaTimerBar: document.getElementById("arena-timer-bar"),
 
       importOpen: document.getElementById("import-open"),
       exportBtn: document.getElementById("export-btn"),
@@ -1006,14 +1100,39 @@
     els.scheduleStage.addEventListener("click", handleScheduleStageClick);
     els.scheduleStage.addEventListener("keydown", handleScheduleStageKeydown);
 
-    els.themeToggle.addEventListener("click", cycleTheme);
+    els.skinButtons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        setSkin(button.dataset.skin);
+      });
+    });
+
+    els.smartModes.forEach(function (button) {
+      button.addEventListener("click", function () {
+        setSmartMode(button.dataset.smartMode);
+      });
+    });
+    els.smartReset.addEventListener("click", resetSmartProgress);
+    els.smartStage.addEventListener("click", handleSmartClick);
+    els.smartStage.addEventListener("submit", handleSmartSubmit);
+    els.smartEmptyAction.addEventListener("click", function () {
+      setView("cards");
+      els.wordInput.focus();
+      els.wordInput.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
+    els.arenaStage.addEventListener("click", handleArenaClick);
+    els.arenaEmptyAction.addEventListener("click", function () {
+      setView("cards");
+      els.wordInput.focus();
+      els.wordInput.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
 
     els.wordInput.addEventListener("input", updateDetection);
     els.addForm.addEventListener("submit", handleAdd);
 
     els.searchInput.addEventListener("input", function () {
       state.query = els.searchInput.value;
-      els.searchClear.hidden = !state.query;
+      els.searchClear.hidden = !state.query.trim();
       render();
     });
 
@@ -1077,6 +1196,7 @@
 
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) {
+        pauseArena();
         if (schedulePushTimer) {
           window.clearTimeout(schedulePushTimer);
           schedulePushTimer = null;
@@ -1084,18 +1204,78 @@
         }
         return;
       }
+      if (state.view === "arena") {
+        resumeArena();
+      }
       if (state.sync.enabled && hasSyncCredentials()) {
         autoSync();
       }
     });
 
     window.addEventListener("storage", function (event) {
-      if (event.key !== KEYS.words || event.newValue === null) {
+      if (event.newValue === null) {
         return;
       }
+
+      if (event.key === KEYS.settings) {
+        try {
+          const settings = JSON.parse(event.newValue);
+          if (settings.mode === "en" || settings.mode === "ru") {
+            state.mode = settings.mode;
+            renderMode();
+          }
+          if (SKINS.indexOf(settings.skin) !== -1) {
+            state.skin = settings.skin;
+            applySkin();
+          } else if (settings.skin) {
+            state.skin = "classic";
+            applySkin();
+            saveSettings();
+          }
+          render();
+        } catch (error) {
+          console.warn("Не удалось обновить настройки из другой вкладки:", error);
+        }
+        return;
+      }
+
+      if (event.key === KEYS.schedule) {
+        try {
+          loadScheduleState(event.newValue);
+          render();
+          if (state.view === "schedule") {
+            renderSchedule();
+          }
+        } catch (error) {
+          console.warn("Не удалось обновить расписание из другой вкладки:", error);
+        }
+        return;
+      }
+
+      if (event.key === KEYS.memory) {
+        loadMemoryState(event.newValue);
+        if (state.view === "smart") {
+          renderSmart();
+        }
+        return;
+      }
+
+      if (event.key === KEYS.arena) {
+        loadArenaState(event.newValue);
+        if (state.view === "arena" && state.arena.phase !== "playing") {
+          renderArena();
+        }
+        return;
+      }
+
+      if (event.key !== KEYS.words) {
+        return;
+      }
+
       try {
         state.words = normalizeWordList(JSON.parse(event.newValue));
         state.flipped.clear();
+        pruneMemory();
 
         const metaRaw = storageGet(KEYS.meta);
         if (metaRaw) {
@@ -1134,39 +1314,39 @@
     });
   }
 
-  function cycleTheme() {
-    const order = ["auto", "light", "dark"];
-    const nextIndex = (order.indexOf(state.theme) + 1) % order.length;
-    state.theme = order[nextIndex];
-    applyTheme();
+  function setSkin(skin) {
+    if (SKINS.indexOf(skin) === -1 || state.skin === skin) {
+      return;
+    }
+    state.skin = skin;
+    applySkin();
     saveSettings();
+    // Перерисовываем активный вид: у скинов разная плотность теней/скруглений.
+    if (state.view === "smart") {
+      renderSmart();
+    } else if (state.view === "arena") {
+      renderArena();
+    }
   }
 
-  function applyTheme() {
+  function applySkin() {
+    const skin = SKINS.indexOf(state.skin) === -1 ? "classic" : state.skin;
     const root = document.documentElement;
-    if (state.theme === "auto") {
-      root.removeAttribute("data-theme");
-    } else {
-      root.setAttribute("data-theme", state.theme);
-    }
+    root.setAttribute("data-skin", skin);
 
-    const labels = {
-      auto: "как в системе",
-      light: "светлая",
-      dark: "тёмная"
-    };
-    const label = labels[state.theme] || labels.auto;
-    els.themeToggle.setAttribute("aria-label", "Тема: " + label + ". Нажмите, чтобы сменить");
-    els.themeToggle.setAttribute("title", "Тема: " + label);
+    els.skinButtons.forEach(function (button) {
+      const active = button.dataset.skin === skin;
+      button.setAttribute("aria-pressed", String(active));
+    });
 
-    const isDark =
-      state.theme === "dark" ||
-      (state.theme === "auto" &&
-        window.matchMedia &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches);
     const themeColor = document.querySelector('meta[name="theme-color"]');
     if (themeColor) {
-      themeColor.setAttribute("content", isDark ? "#0a0c13" : "#f4f5fa");
+      const colors = {
+        classic: "#0a0c13",
+        neon: "#050914",
+        terminal: "#050805"
+      };
+      themeColor.setAttribute("content", colors[skin] || colors.classic);
     }
   }
 
@@ -1178,6 +1358,8 @@
     els.viewCards.hidden = state.view !== "cards";
     els.viewReview.hidden = state.view !== "review";
     els.viewSchedule.hidden = state.view !== "schedule";
+    els.viewSmart.hidden = state.view !== "smart";
+    els.viewArena.hidden = state.view !== "arena";
 
     els.viewTabs.forEach(function (button) {
       const selected = button.dataset.view === state.view;
@@ -1187,9 +1369,14 @@
   }
 
   function setView(view) {
-    if (view !== "cards" && view !== "review" && view !== "schedule") {
+    if (["cards", "review", "schedule", "smart", "arena"].indexOf(view) === -1) {
       return;
     }
+
+    if (state.view === "arena" && view !== "arena") {
+      pauseArena();
+    }
+
     state.view = view;
     renderViews();
 
@@ -1200,6 +1387,11 @@
     } else if (view === "schedule") {
       state.schedule.flipped = false;
       renderSchedule();
+    } else if (view === "smart") {
+      renderSmart();
+    } else if (view === "arena") {
+      renderArena();
+      resumeArena();
     }
   }
 
@@ -1250,7 +1442,9 @@
 
     state.words = shuffleArray(state.words);
     state.flipped.clear();
-    persistWords();
+    // Порядок колоды — часть синхронизируемых данных, поэтому обновляем
+    // updatedAt и ставим отправку в gist, а не просто пишем localStorage.
+    saveWords();
     render();
     toast("Карточки перемешаны", "info");
   }
@@ -2093,10 +2287,9 @@
     word.lastResult = known ? "known" : "forgot";
     word.updatedAt = Date.now();
 
-    if (!known && word.interval === 0) {
-      // Минимальный интервал — вернуть слово в конец сегодняшней очереди.
-      daily.queue.push(id);
-    } else if (daily.completed.indexOf(id) === -1) {
+    // «Не знаю» снижает уровень, но слово считается пройденным на сегодня
+    // и не возвращается в текущую очередь даже при минимальном интервале.
+    if (daily.completed.indexOf(id) === -1) {
       daily.completed.push(id);
     }
 
@@ -2480,7 +2673,7 @@
     renderCards(results);
     renderStats(results.length);
     renderEmptyState(results);
-    els.searchClear.hidden = !state.query;
+    els.searchClear.hidden = !state.query.trim();
     els.shuffleBtn.disabled = state.words.length < 2;
     reconcileReview();
     updateReviewBadge();
@@ -2490,6 +2683,14 @@
       renderReview();
     } else if (state.view === "schedule") {
       renderSchedule();
+    } else if (state.view === "smart") {
+      renderSmart();
+    } else if (state.view === "arena") {
+      if (state.arena.phase === "playing") {
+        updateArenaHud();
+      } else {
+        renderArena();
+      }
     }
   }
 
@@ -3131,7 +3332,12 @@
     const total = state.words.length;
     if (state.query.trim()) {
       els.stats.textContent =
-        "Найдено " + foundCount + " из " + total + " " + wordPlural(total);
+        "Найдено " +
+        foundCount +
+        " из " +
+        total +
+        " " +
+        plural(total, "слова", "слов", "слов");
     } else {
       els.stats.textContent = total + " " + wordPlural(total);
     }
@@ -3251,6 +3457,16 @@
       return item.id !== id;
     });
     state.flipped.delete(id);
+    if (state.memory[id]) {
+      delete state.memory[id];
+      saveMemory();
+    }
+    if (state.smart.question && state.smart.question.id === id) {
+      state.smart.question = null;
+    }
+    if (state.arena.question && state.arena.question.id === id) {
+      state.arena.question = null;
+    }
     saveWords();
     render();
     toast("Слово удалено", "info");
@@ -3303,13 +3519,26 @@
     state.schedule.listLimit = 100;
     els.scheduleSearch.value = "";
 
+    state.memory = {};
+    state.smart.question = null;
+    state.smart.answerState = "";
+    state.smart.selected = "";
+    state.smart.build = [];
+    state.smart.session = { correct: 0, wrong: 0, streak: 0 };
+    state.smart.lastId = "";
+    state.arena.records = [];
+    resetArenaRound("idle");
+    stopArenaTimers();
+    saveMemory();
+    saveArena();
+
     // Пишем пустые списки, а не удаляем ключи: иначе при следующей загрузке
     // приложение снова подставит демонстрационную колоду.
     saveWords({ push: false });
     saveSchedule();
 
     render();
-    toast("Все слова и расписание удалены", "info");
+    toast("Все слова, прогресс и расписание удалены", "info");
   }
 
   function handleEmptyAction() {
@@ -3953,6 +4182,1508 @@
       .finally(function () {
         els.jsonInput.value = "";
       });
+  }
+
+  /* ==========================================================
+     Smart recall trainer
+
+     Active recall + mnemonics + adaptive weighting. Progress is
+     stored separately from the deck so export/sync stay unchanged.
+     ========================================================== */
+
+  function makeEl(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text != null) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  function createMemoryEntry() {
+    return {
+      correct: 0,
+      wrong: 0,
+      streak: 0,
+      best: 0,
+      lastSeen: 0,
+      learned: false,
+      association: ""
+    };
+  }
+
+  function loadMemoryState(raw) {
+    state.memory = {};
+    if (!raw) {
+      return;
+    }
+    try {
+      const data = JSON.parse(raw);
+      const words =
+        data && data.words && typeof data.words === "object" ? data.words : data;
+      if (!words || typeof words !== "object" || Array.isArray(words)) {
+        return;
+      }
+      Object.keys(words).forEach(function (id) {
+        const item = words[id];
+        if (!item || typeof item !== "object") {
+          return;
+        }
+        state.memory[id] = {
+          correct: Math.max(0, Math.floor(Number(item.correct) || 0)),
+          wrong: Math.max(0, Math.floor(Number(item.wrong) || 0)),
+          streak: Math.max(0, Math.floor(Number(item.streak) || 0)),
+          best: Math.max(0, Math.floor(Number(item.best) || 0)),
+          lastSeen: Number(item.lastSeen) || 0,
+          learned: Boolean(item.learned),
+          association: cleanText(item.association).slice(0, 200)
+        };
+      });
+    } catch (error) {
+      console.warn("Повреждённые данные умного запоминания:", error);
+    }
+  }
+
+  function saveMemory() {
+    storageSet(
+      KEYS.memory,
+      JSON.stringify({ version: 1, words: state.memory })
+    );
+  }
+
+  function ensureMemory(id) {
+    if (!state.memory[id]) {
+      state.memory[id] = createMemoryEntry();
+    }
+    return state.memory[id];
+  }
+
+  function pruneMemory() {
+    const ids = new Set(
+      state.words.map(function (word) {
+        return word.id;
+      })
+    );
+    let changed = false;
+    Object.keys(state.memory).forEach(function (id) {
+      if (!ids.has(id)) {
+        delete state.memory[id];
+        changed = true;
+      }
+    });
+    if (changed) {
+      saveMemory();
+    }
+    return changed;
+  }
+
+  function recordSmartAnswer(id, correct) {
+    const memory = ensureMemory(id);
+    memory.lastSeen = Date.now();
+    if (correct) {
+      memory.correct += 1;
+      memory.streak += 1;
+      memory.best = Math.max(memory.best, memory.streak);
+      if (memory.streak >= 4 && memory.correct >= 4) {
+        memory.learned = true;
+      }
+    } else {
+      memory.wrong += 1;
+      memory.streak = 0;
+      memory.learned = false;
+    }
+    saveMemory();
+    return memory;
+  }
+
+  function resetSmartProgress() {
+    const hasProgress =
+      Object.keys(state.memory).length > 0 &&
+      Object.keys(state.memory).some(function (id) {
+        const memory = state.memory[id];
+        return memory.correct || memory.wrong || memory.learned;
+      });
+    if (!hasProgress) {
+      toast("Прогресс умного запоминания уже пуст", "info");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Сбросить освоение и статистику умного запоминания? Личные ассоциации сохранятся."
+      )
+    ) {
+      return;
+    }
+    Object.keys(state.memory).forEach(function (id) {
+      const memory = state.memory[id];
+      memory.correct = 0;
+      memory.wrong = 0;
+      memory.streak = 0;
+      memory.best = 0;
+      memory.lastSeen = 0;
+      memory.learned = false;
+    });
+    state.smart.session = { correct: 0, wrong: 0, streak: 0 };
+    saveMemory();
+    state.smart.question = null;
+    resetSmartAnswer();
+    renderSmart();
+    toast("Прогресс сброшен — все слова снова в игре", "info");
+  }
+
+  function wordValue(word, lang) {
+    return lang === "en" ? word.english : word.russian;
+  }
+
+  function smartWeight(word) {
+    const memory = ensureMemory(word.id);
+    const errorWeight = memory.wrong * 2.6;
+    const successDiscount = Math.min(memory.correct, 5) * 0.25;
+    const staleDays = memory.lastSeen
+      ? (Date.now() - memory.lastSeen) / 86400000
+      : 0;
+    const staleWeight = memory.lastSeen ? Math.min(2, staleDays * 0.35) : 1.5;
+    const unfinished = memory.streak > 0 ? 0 : 0.35;
+    return Math.max(
+      0.2,
+      1 + errorWeight + staleWeight + unfinished - successDiscount
+    );
+  }
+
+  function pickWeightedWord(pool) {
+    if (!pool.length) {
+      return null;
+    }
+    let total = 0;
+    const weighted = pool.map(function (word) {
+      const weight = smartWeight(word);
+      total += weight;
+      return { word: word, weight: weight };
+    });
+    let cursor = Math.random() * total;
+    for (let index = 0; index < weighted.length; index += 1) {
+      cursor -= weighted[index].weight;
+      if (cursor <= 0) {
+        return weighted[index].word;
+      }
+    }
+    return weighted[weighted.length - 1].word;
+  }
+
+  function getSmartEligibleWords() {
+    return state.words.filter(function (word) {
+      return !ensureMemory(word.id).learned;
+    });
+  }
+
+  function getFocusWords() {
+    return getSmartEligibleWords()
+      .slice()
+      .sort(function (left, right) {
+        return smartWeight(right) - smartWeight(left);
+      })
+      .slice(0, Math.max(3, Math.ceil(getSmartEligibleWords().length * 0.6)));
+  }
+
+  function buildSmartOptions(target, answerLang) {
+    const answer = wordValue(target, answerLang);
+    const seen = new Set([normalize(answer)]);
+    const distractors = [];
+
+    state.words.forEach(function (word) {
+      if (word.id === target.id) {
+        return;
+      }
+      const value = wordValue(word, answerLang);
+      const key = normalize(value);
+      if (value && !seen.has(key)) {
+        seen.add(key);
+        distractors.push(value);
+      }
+    });
+
+    const fallback = answerLang === "en" ? DECOY_EN : DECOY_RU;
+    shuffleArray(fallback).forEach(function (value) {
+      if (distractors.length >= 3) {
+        return;
+      }
+      const key = normalize(value);
+      if (!seen.has(key)) {
+        seen.add(key);
+        distractors.push(value);
+      }
+    });
+
+    return shuffleArray([answer].concat(distractors.slice(0, 3)));
+  }
+
+  function detectPartOfSpeech(word) {
+    const text = String(word || "").toLowerCase().trim();
+    if (!text) {
+      return "слово";
+    }
+    if (/ly$/.test(text)) {
+      return "наречие";
+    }
+    if (/(ing|ed)$/.test(text)) {
+      return "глагол или причастие";
+    }
+    if (/(tion|sion|ment|ness|ity|ance|ence|ism|ship|hood)$/.test(text)) {
+      return "существительное";
+    }
+    if (/(ous|ful|ive|able|ible|al|ic|less|ish)$/.test(text)) {
+      return "прилагательное";
+    }
+    return "слово";
+  }
+
+  function buildSmartHint(word) {
+    const memory = ensureMemory(word.id);
+    const parts = [
+      "первая буква «" + word.english.charAt(0).toUpperCase() + "»",
+      word.english.length +
+        " " +
+        plural(word.english.length, "буква", "буквы", "букв") +
+        " в английском",
+      detectPartOfSpeech(word.english)
+    ];
+    if (memory.association) {
+      parts.push("ваша ассоциация: " + memory.association);
+    }
+    return parts.join(" · ");
+  }
+
+  function createSmartQuestion() {
+    let pool = getSmartEligibleWords();
+    if (!pool.length) {
+      return null;
+    }
+    if (state.smart.mode === "focus") {
+      pool = getFocusWords();
+    }
+
+    let candidates = pool;
+    if (pool.length > 1 && state.smart.lastId) {
+      candidates = pool.filter(function (word) {
+        return word.id !== state.smart.lastId;
+      });
+      if (!candidates.length) {
+        candidates = pool;
+      }
+    }
+
+    const target = pickWeightedWord(candidates);
+    if (!target) {
+      return null;
+    }
+
+    let promptLang;
+    if (state.smart.mode === "meaning") {
+      promptLang = "ru";
+    } else if (state.smart.mode === "assoc") {
+      promptLang = "en";
+    } else {
+      promptLang = Math.random() < 0.5 ? "en" : "ru";
+    }
+    const answerLang = promptLang === "en" ? "ru" : "en";
+    const answer = wordValue(target, answerLang);
+
+    let type = "choice";
+    if (state.smart.mode === "assoc") {
+      type = "recall";
+    } else if (
+      answerLang === "en" &&
+      /^[a-z]+$/i.test(answer) &&
+      answer.length <= 12
+    ) {
+      type = Math.random() < 0.55 ? "build" : "choice";
+    }
+
+    const question = {
+      id: target.id,
+      word: target,
+      mode: state.smart.mode,
+      type: type,
+      promptLang: promptLang,
+      answerLang: answerLang,
+      prompt: wordValue(target, promptLang),
+      answer: answer,
+      options: type === "choice" ? buildSmartOptions(target, answerLang) : [],
+      hint: buildSmartHint(target),
+      letters: type === "build" ? shuffleArray(answer.split("")) : []
+    };
+
+    // Для сборки иногда перемешивание возвращает исходный порядок.
+    if (
+      type === "build" &&
+      question.letters.join("") === answer &&
+      question.letters.length > 1
+    ) {
+      question.letters.push(question.letters.shift());
+    }
+
+    return question;
+  }
+
+  function resetSmartAnswer() {
+    state.smart.answerState = "";
+    state.smart.selected = "";
+    state.smart.build = [];
+    state.smart.hintVisible = false;
+    state.smart.revealTranslation = false;
+    const question = state.smart.question;
+    state.smart.associationDraft = question
+      ? ensureMemory(question.id).association
+      : "";
+  }
+
+  function ensureSmartQuestion(force) {
+    if (!state.words.length) {
+      state.smart.question = null;
+      return null;
+    }
+
+    const current = state.smart.question;
+    const live =
+      current &&
+      state.words.find(function (word) {
+        return word.id === current.id;
+      });
+
+    // Если ответ уже показан, не подменяем карточку, даже когда слово стало
+    // освоенным: пользователь должен увидеть обратную связь и нажать «Дальше».
+    if (!live && !getSmartEligibleWords().length) {
+      state.smart.question = null;
+      return null;
+    }
+
+    if (force || !live) {
+      state.smart.question = createSmartQuestion();
+      resetSmartAnswer();
+    } else {
+      current.word = live;
+    }
+    return state.smart.question;
+  }
+
+  function setSmartMode(mode) {
+    if (!SMART_MODE_LABELS[mode] || state.smart.mode === mode) {
+      return;
+    }
+    state.smart.mode = mode;
+    state.smart.question = null;
+    state.smart.lastId = "";
+    state.smart.answerState = "";
+    state.smart.selected = "";
+    state.smart.build = [];
+    renderSmart();
+  }
+
+  function advanceSmart() {
+    const current = state.smart.question;
+    state.smart.lastId = current ? current.id : state.smart.lastId;
+    state.smart.question = null;
+    ensureSmartQuestion(true);
+    renderSmart();
+  }
+
+  function answerSmart(value) {
+    const question = state.smart.question;
+    if (!question || state.smart.answerState) {
+      return;
+    }
+    const correct = normalize(value) === normalize(question.answer);
+    state.smart.selected = value;
+    state.smart.answerState = correct ? "correct" : "wrong";
+    state.smart.lastId = question.id;
+    recordSmartAnswer(question.id, correct);
+    if (correct) {
+      state.smart.session.correct += 1;
+      state.smart.session.streak += 1;
+    } else {
+      state.smart.session.wrong += 1;
+      state.smart.session.streak = 0;
+    }
+    renderSmart();
+  }
+
+  function rateAssociation(known) {
+    const question = state.smart.question;
+    if (!question || state.smart.answerState) {
+      return;
+    }
+    state.smart.revealTranslation = true;
+    state.smart.answerState = known ? "correct" : "wrong";
+    state.smart.lastId = question.id;
+    recordSmartAnswer(question.id, known);
+    if (known) {
+      state.smart.session.correct += 1;
+      state.smart.session.streak += 1;
+    } else {
+      state.smart.session.wrong += 1;
+      state.smart.session.streak = 0;
+    }
+    renderSmart();
+  }
+
+  function handleSmartClick(event) {
+    const letter = event.target.closest(".letter-tile");
+    if (letter && !letter.disabled) {
+      const question = state.smart.question;
+      if (!question || state.smart.answerState) {
+        return;
+      }
+      const index = Number(letter.dataset.letterIndex);
+      if (state.smart.build.indexOf(index) !== -1) {
+        return;
+      }
+      state.smart.build.push(index);
+      const built = state.smart.build
+        .map(function (position) {
+          return question.letters[position];
+        })
+        .join("");
+      if (built.length >= question.answer.length) {
+        answerSmart(built);
+      } else {
+        renderSmart();
+      }
+      return;
+    }
+
+    const option = event.target.closest(".trainer-option");
+    if (option && !option.disabled) {
+      answerSmart(option.dataset.value);
+      return;
+    }
+
+    const action = event.target.closest("[data-smart-action]");
+    if (!action) {
+      return;
+    }
+
+    switch (action.dataset.smartAction) {
+      case "next":
+        advanceSmart();
+        break;
+      case "hint":
+        state.smart.hintVisible = true;
+        renderSmart();
+        break;
+      case "reveal":
+        state.smart.revealTranslation = true;
+        renderSmart();
+        break;
+      case "known":
+        rateAssociation(true);
+        break;
+      case "forgot":
+        rateAssociation(false);
+        break;
+      case "back":
+        state.smart.build.pop();
+        renderSmart();
+        break;
+      case "clear-build":
+        state.smart.build = [];
+        renderSmart();
+        break;
+      case "reset":
+        resetSmartProgress();
+        break;
+      default:
+        break;
+    }
+  }
+
+  function handleSmartSubmit(event) {
+    const form = event.target.closest(".trainer__association-form");
+    if (!form) {
+      return;
+    }
+    event.preventDefault();
+    const question = state.smart.question;
+    if (!question) {
+      return;
+    }
+    const input = form.querySelector("input");
+    const value = cleanText(input ? input.value : "").slice(0, 200);
+    const memory = ensureMemory(question.id);
+    memory.association = value;
+    question.hint = buildSmartHint(question.word);
+    state.smart.associationDraft = value;
+    saveMemory();
+    toast(value ? "Ассоциация сохранена" : "Ассоциация удалена", "success");
+    renderSmart();
+  }
+
+  function renderAssociationForm(word) {
+    const memory = ensureMemory(word.id);
+    const wrap = makeEl("div", "trainer__association");
+    const label = makeEl("label", "", "Ваша ассоциация / мнемоника");
+    label.setAttribute("for", "smart-association-input");
+
+    const form = makeEl("form", "trainer__association-form");
+    form.autocomplete = "off";
+    const input = makeEl("input");
+    input.id = "smart-association-input";
+    input.type = "text";
+    input.maxLength = 200;
+    input.value = memory.association;
+    input.placeholder = "Например: «apple — яблоко падает на голову»";
+    input.setAttribute("aria-label", "Ассоциация для слова " + word.english);
+
+    const save = makeEl("button", "btn", "Сохранить");
+    save.type = "submit";
+
+    form.append(input, save);
+    wrap.append(label, form);
+    wrap.append(
+      makeEl(
+        "p",
+        "trainer__association-hint",
+        "Чем ярче и личнее образ, тем крепче связь. Ассоциация появляется в подсказках и не синхронизируется с GitHub."
+      )
+    );
+    return wrap;
+  }
+
+  function renderSmartCompletion() {
+    const panel = makeEl("div", "smart-complete");
+    panel.setAttribute("role", "status");
+    panel.append(makeEl("div", "smart-complete__icon", "✓"));
+    panel.append(makeEl("h2", "", "Все слова освоены!"));
+    const total = state.words.length;
+    panel.append(
+      makeEl(
+        "p",
+        "",
+        "Вы уверенно прошли " +
+          total +
+          " " +
+          wordPlural(total) +
+          ". Добавьте новые слова или сбросьте прогресс, чтобы повторить колоду с нуля."
+      )
+    );
+    const reset = makeEl("button", "btn btn--primary", "Начать заново");
+    reset.type = "button";
+    reset.dataset.smartAction = "reset";
+    panel.append(reset);
+
+    const cards = makeEl("button", "btn btn--ghost", "К карточкам");
+    cards.type = "button";
+    cards.dataset.smartAction = "next";
+    cards.addEventListener("click", function () {
+      setView("cards");
+    });
+    panel.append(cards);
+    return panel;
+  }
+
+  function renderFocusBoard() {
+    const focus = getFocusWords();
+    if (!focus.length) {
+      return null;
+    }
+
+    const board = makeEl("section", "focus-board");
+    const head = makeEl("div", "focus-board__head");
+    head.append(makeEl("h3", "", "Умный фокус"));
+    head.append(
+      makeEl(
+        "p",
+        "",
+        "Слова с ошибками и редкими повторениями поднимаются выше."
+      )
+    );
+    board.append(head);
+
+    const list = makeEl("ol", "focus-list");
+    focus.slice(0, 6).forEach(function (word, index) {
+      const memory = ensureMemory(word.id);
+      const item = makeEl("li", "focus-item");
+      item.append(makeEl("span", "focus-item__rank", String(index + 1)));
+
+      const text = makeEl("span", "focus-item__text");
+      text.append(makeEl("span", "focus-item__word", word.english));
+      text.append(makeEl("span", "focus-item__translation", word.russian));
+      item.append(text);
+
+      const errors = memory.wrong;
+      item.append(
+        makeEl(
+          "span",
+          "focus-item__meta",
+          errors ? "ошибок: " + errors : "ждёт повтора"
+        )
+      );
+      list.append(item);
+    });
+    board.append(list);
+    return board;
+  }
+
+  function renderSmartFeedback(question) {
+    if (!state.smart.answerState) {
+      return null;
+    }
+    const correct = state.smart.answerState === "correct";
+    const box = makeEl(
+      "div",
+      "trainer__feedback " +
+        (correct ? "trainer__feedback--correct" : "trainer__feedback--wrong")
+    );
+    box.append(
+      makeEl(
+        "p",
+        "trainer__feedback-title",
+        correct ? "Верно! +1 к серии" : "Пока не точно"
+      )
+    );
+
+    const pair = question.word.english + " — " + question.word.russian;
+    let text = correct
+      ? "Связка закрепляется. " + pair
+      : "Правильный ответ: " + pair;
+    const memory = ensureMemory(question.id);
+    if (memory.learned) {
+      text += " · Слово переведено в освоенные и больше не попадает в выдачу.";
+    } else if (!correct) {
+      text += " · Слово вернётся чаще: ошибки повышают его вес.";
+    }
+    box.append(makeEl("p", "trainer__feedback-text", text));
+
+    const next = makeEl("button", "btn btn--primary", "Дальше →");
+    next.type = "button";
+    next.dataset.smartAction = "next";
+    box.append(next);
+    return box;
+  }
+
+  function renderTrainerChoice(question) {
+    const grid = makeEl("div", "trainer__options");
+    const stateValue = state.smart.answerState;
+    question.options.forEach(function (option) {
+      const button = makeEl("button", "trainer-option", option);
+      button.type = "button";
+      button.dataset.value = option;
+      if (stateValue) {
+        button.disabled = true;
+        if (normalize(option) === normalize(question.answer)) {
+          button.classList.add("is-correct");
+        } else if (normalize(option) === normalize(state.smart.selected)) {
+          button.classList.add("is-wrong");
+        } else {
+          button.classList.add("is-muted");
+        }
+      }
+      grid.append(button);
+    });
+    return grid;
+  }
+
+  function renderTrainerBuild(question) {
+    const wrap = makeEl("div", "trainer__build");
+    const answerBox = makeEl("div", "build-answer");
+    answerBox.setAttribute("aria-live", "polite");
+    for (let index = 0; index < question.answer.length; index += 1) {
+      const slot = makeEl("span", "build-answer__slot");
+      const position = state.smart.build[index];
+      if (position != null) {
+        slot.textContent = question.letters[position];
+        slot.classList.add("is-filled");
+      } else {
+        slot.textContent = "·";
+      }
+      answerBox.append(slot);
+    }
+    wrap.append(answerBox);
+
+    const letters = makeEl("div", "build-letters");
+    question.letters.forEach(function (letter, index) {
+      const button = makeEl("button", "letter-tile", letter);
+      button.type = "button";
+      button.dataset.letterIndex = String(index);
+      button.setAttribute("aria-label", "Буква " + letter);
+      if (
+        state.smart.answerState ||
+        state.smart.build.indexOf(index) !== -1
+      ) {
+        button.disabled = true;
+      }
+      letters.append(button);
+    });
+    wrap.append(letters);
+
+    const actions = makeEl("div", "trainer__actions");
+    const back = makeEl("button", "btn btn--ghost", "← Стереть");
+    back.type = "button";
+    back.dataset.smartAction = "back";
+    const clear = makeEl("button", "btn btn--ghost", "Очистить");
+    clear.type = "button";
+    clear.dataset.smartAction = "clear-build";
+    const hint = makeEl("button", "btn btn--ghost", "Подсказка");
+    hint.type = "button";
+    hint.dataset.smartAction = "hint";
+    actions.append(back, clear, hint);
+    wrap.append(actions);
+    return wrap;
+  }
+
+  function renderTrainerRecall(question) {
+    const wrap = makeEl("div", "trainer__build");
+
+    if (state.smart.revealTranslation) {
+      const reveal = makeEl("div", "trainer__reveal");
+      reveal.append(makeEl("p", "trainer__caption", "Перевод"));
+      reveal.append(makeEl("p", "trainer__reveal-word", question.answer));
+      const memory = ensureMemory(question.id);
+      if (memory.association) {
+        reveal.append(
+          makeEl(
+            "p",
+            "trainer__association-hint",
+            "Ассоциация: " + memory.association
+          )
+        );
+      }
+      wrap.append(reveal);
+    } else {
+      const actions = makeEl("div", "trainer__actions");
+      const reveal = makeEl("button", "btn btn--primary", "Показать перевод");
+      reveal.type = "button";
+      reveal.dataset.smartAction = "reveal";
+      const hint = makeEl("button", "btn btn--ghost", "Подсказка");
+      hint.type = "button";
+      hint.dataset.smartAction = "hint";
+      actions.append(reveal, hint);
+      wrap.append(actions);
+    }
+
+    if (state.smart.revealTranslation && !state.smart.answerState) {
+      const self = makeEl("div", "trainer__self");
+      const forgot = makeEl("button", "btn trainer__self-forgot", "✕ Не помню");
+      forgot.type = "button";
+      forgot.dataset.smartAction = "forgot";
+      const known = makeEl("button", "btn trainer__self-known", "✓ Помню");
+      known.type = "button";
+      known.dataset.smartAction = "known";
+      self.append(forgot, known);
+      wrap.append(self);
+    }
+
+    wrap.append(renderAssociationForm(question.word));
+    return wrap;
+  }
+
+  function renderSmartStage() {
+    els.smartStage.replaceChildren();
+    const question = state.smart.question;
+
+    if (!question) {
+      if (!getSmartEligibleWords().length) {
+        els.smartStage.append(renderSmartCompletion());
+      }
+      return;
+    }
+
+    const card = makeEl("section", "panel trainer");
+    card.dataset.mode = question.mode;
+    const top = makeEl("div", "trainer__top");
+    top.append(
+      makeEl(
+        "span",
+        "trainer__eyebrow",
+        SMART_MODE_LABELS[question.mode] +
+          (question.type === "build" ? " · сборка" : "")
+      )
+    );
+    top.append(
+      makeEl(
+        "span",
+        "trainer__streak",
+        "Серия: " + state.smart.session.streak
+      )
+    );
+    card.append(top);
+
+    const prompt = makeEl("div", "trainer__prompt");
+    let caption = "";
+    if (question.type === "build") {
+      caption = "Соберите английское слово по переводу";
+    } else if (question.type === "recall") {
+      caption = "Вспомните перевод — подсказка только по кнопке";
+    } else {
+      caption =
+        question.promptLang === "en"
+          ? "Выберите перевод"
+          : "Выберите английское слово";
+    }
+    prompt.append(makeEl("p", "trainer__caption", caption));
+    prompt.append(
+      makeEl(
+        "p",
+        "trainer__word" + (question.type === "recall" ? "" : ""),
+        question.prompt
+      )
+    );
+
+    if (state.smart.hintVisible) {
+      prompt.append(makeEl("p", "trainer__hint", question.hint));
+    }
+    card.append(prompt);
+
+    if (question.type === "choice") {
+      card.append(renderTrainerChoice(question));
+    } else if (question.type === "build") {
+      card.append(renderTrainerBuild(question));
+    } else {
+      card.append(renderTrainerRecall(question));
+    }
+
+    const feedback = renderSmartFeedback(question);
+    if (feedback) {
+      card.append(feedback);
+    } else if (question.type === "choice") {
+      const actions = makeEl("div", "trainer__actions");
+      const hint = makeEl("button", "btn btn--ghost", "Подсказка");
+      hint.type = "button";
+      hint.dataset.smartAction = "hint";
+      actions.append(hint);
+      card.append(actions);
+    }
+
+    els.smartStage.append(card);
+
+    if (state.smart.mode === "focus") {
+      const board = renderFocusBoard();
+      if (board) {
+        els.smartStage.append(board);
+      }
+    }
+  }
+
+  function renderSmart() {
+    const total = state.words.length;
+    const learned = state.words.filter(function (word) {
+      return ensureMemory(word.id).learned;
+    }).length;
+    const percent = total ? Math.round((learned / total) * 100) : 0;
+
+    els.smartModes.forEach(function (button) {
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.smartMode === state.smart.mode)
+      );
+    });
+
+    if (!total) {
+      els.smartBar.hidden = true;
+      els.smartStage.hidden = true;
+      els.smartStage.replaceChildren();
+      els.smartEmpty.hidden = false;
+      return;
+    }
+
+    els.smartBar.hidden = false;
+    els.smartStage.hidden = false;
+    els.smartEmpty.hidden = true;
+
+    els.smartCount.textContent = "Освоено: " + learned + " из " + total;
+    els.smartProgressBar.style.width = percent + "%";
+    els.smartProgress.setAttribute("aria-valuenow", String(percent));
+
+    const eligible = getSmartEligibleWords().length;
+    const session = state.smart.session;
+    const showingFeedback = Boolean(
+      state.smart.question && state.smart.answerState
+    );
+    let subtitle =
+      SMART_MODE_LABELS[state.smart.mode] +
+      " · серия " +
+      session.streak +
+      " · ошибок " +
+      session.wrong;
+    if (!eligible && !showingFeedback) {
+      subtitle = "Все слова освоены — можно сбросить прогресс";
+    } else {
+      subtitle += " · в работе " + eligible + " " + wordPlural(eligible);
+    }
+    els.smartSub.textContent = subtitle;
+
+    if (!eligible && !showingFeedback) {
+      state.smart.question = null;
+      renderSmartStage();
+      return;
+    }
+
+    ensureSmartQuestion(false);
+    renderSmartStage();
+  }
+
+  /* ==========================================================
+     Arena — Word Sprint
+     ========================================================== */
+
+  function loadArenaState(raw) {
+    state.arena.records = [];
+    if (!raw) {
+      return;
+    }
+    try {
+      const data = JSON.parse(raw);
+      const records = Array.isArray(data)
+        ? data
+        : data && Array.isArray(data.records)
+          ? data.records
+          : [];
+      state.arena.records = records
+        .filter(function (record) {
+          return record && Number(record.score) >= 0;
+        })
+        .map(function (record) {
+          return {
+            score: Math.max(0, Math.floor(Number(record.score) || 0)),
+            combo: Math.max(0, Math.floor(Number(record.combo) || 0)),
+            correct: Math.max(0, Math.floor(Number(record.correct) || 0)),
+            total: Math.max(0, Math.floor(Number(record.total) || 0)),
+            date: Number(record.date) || 0
+          };
+        })
+        .sort(function (left, right) {
+          return right.score - left.score;
+        })
+        .slice(0, 10);
+    } catch (error) {
+      console.warn("Повреждённые рекорды арены:", error);
+    }
+  }
+
+  function saveArena() {
+    storageSet(
+      KEYS.arena,
+      JSON.stringify({ version: 1, records: state.arena.records })
+    );
+  }
+
+  function stopArenaTimers() {
+    if (arenaTimer) {
+      window.clearInterval(arenaTimer);
+      arenaTimer = null;
+    }
+    if (arenaNextTimer) {
+      window.clearTimeout(arenaNextTimer);
+      arenaNextTimer = null;
+    }
+  }
+
+  function arenaMultiplier(combo) {
+    if (combo >= 6) {
+      return 3;
+    }
+    if (combo >= 3) {
+      return 2;
+    }
+    return 1;
+  }
+
+  function resetArenaRound(phase) {
+    stopArenaTimers();
+    state.arena.phase = phase || "idle";
+    state.arena.score = 0;
+    state.arena.combo = 0;
+    state.arena.maxCombo = 0;
+    state.arena.lives = ARENA_LIVES;
+    state.arena.timeLeft = ARENA_DURATION;
+    state.arena.question = null;
+    state.arena.locked = false;
+    state.arena.selected = "";
+    state.arena.answerState = "";
+    state.arena.correctCount = 0;
+    state.arena.totalAnswered = 0;
+    state.arena.paused = false;
+    state.arena.lastRecord = null;
+    state.arena.lastReason = "";
+  }
+
+  function startArena() {
+    if (!state.words.length) {
+      resetArenaRound("idle");
+      renderArena();
+      return;
+    }
+    const records = state.arena.records;
+    resetArenaRound("playing");
+    state.arena.records = records;
+    nextArenaQuestion();
+    arenaTimer = window.setInterval(arenaTick, 1000);
+    renderArena();
+  }
+
+  function nextArenaQuestion() {
+    if (state.arena.phase !== "playing") {
+      return;
+    }
+    if (!state.words.length) {
+      endArena("empty");
+      return;
+    }
+
+    const previous = state.arena.question;
+    let pool = state.words;
+    if (pool.length > 1 && previous && previous.id) {
+      const filtered = pool.filter(function (word) {
+        return word.id !== previous.id;
+      });
+      if (filtered.length) {
+        pool = filtered;
+      }
+    }
+    const target = pool[Math.floor(Math.random() * pool.length)];
+    const promptLang = Math.random() < 0.5 ? "en" : "ru";
+    const answerLang = promptLang === "en" ? "ru" : "en";
+
+    state.arena.question = {
+      id: target.id,
+      promptLang: promptLang,
+      answerLang: answerLang,
+      prompt: wordValue(target, promptLang),
+      answer: wordValue(target, answerLang),
+      options: buildSmartOptions(target, answerLang)
+    };
+    state.arena.locked = false;
+    state.arena.selected = "";
+    state.arena.answerState = "";
+    renderArena();
+  }
+
+  function arenaTick() {
+    if (state.arena.phase !== "playing" || state.arena.paused) {
+      return;
+    }
+    state.arena.timeLeft -= 1;
+    if (state.arena.timeLeft <= 0) {
+      state.arena.timeLeft = 0;
+      updateArenaHud();
+      endArena("time");
+      return;
+    }
+    updateArenaHud();
+  }
+
+  function updateArenaHud() {
+    const arena = state.arena;
+    if (els.arenaScore) {
+      els.arenaScore.textContent = String(arena.score);
+    }
+    if (els.arenaCombo) {
+      els.arenaCombo.textContent = "×" + arenaMultiplier(arena.combo);
+    }
+    if (els.arenaLives) {
+      els.arenaLives.textContent =
+        "♥".repeat(Math.max(0, arena.lives)) +
+        "♡".repeat(Math.max(0, ARENA_LIVES - arena.lives));
+      els.arenaLives.setAttribute(
+        "aria-label",
+        "Жизни: " + arena.lives + " из " + ARENA_LIVES
+      );
+    }
+    if (els.arenaTimer) {
+      els.arenaTimer.textContent = String(arena.timeLeft);
+    }
+    if (els.arenaStage) {
+      const round = els.arenaStage.querySelector(".arena-round");
+      if (round && arena.phase === "playing") {
+        round.textContent =
+          "Раунд · " + (arena.totalAnswered + 1) + " · " + arena.timeLeft + " сек";
+      }
+    }
+    const percent = Math.round((arena.timeLeft / ARENA_DURATION) * 100);
+    if (els.arenaTimerBar) {
+      els.arenaTimerBar.style.width = percent + "%";
+    }
+    if (els.arenaTimerProgress) {
+      els.arenaTimerProgress.setAttribute("aria-valuenow", String(arena.timeLeft));
+      els.arenaTimerProgress.classList.toggle("is-low", arena.timeLeft <= 10);
+    }
+  }
+
+  function answerArena(value) {
+    const arena = state.arena;
+    const question = arena.question;
+    if (arena.phase !== "playing" || arena.locked || !question) {
+      return;
+    }
+
+    arena.locked = true;
+    arena.selected = value;
+    arena.totalAnswered += 1;
+    const correct = normalize(value) === normalize(question.answer);
+
+    if (correct) {
+      const multiplier = arenaMultiplier(arena.combo);
+      arena.combo += 1;
+      arena.maxCombo = Math.max(arena.maxCombo, arena.combo);
+      arena.score += 10 * multiplier;
+      arena.correctCount += 1;
+      arena.answerState = "correct";
+      updateArenaHud();
+      renderArena();
+      if (els.arenaScore) {
+        els.arenaScore.classList.remove("is-bump");
+        // Перезапуск CSS-анимации без layout thrash.
+        void els.arenaScore.offsetWidth;
+        els.arenaScore.classList.add("is-bump");
+      }
+      arenaNextTimer = window.setTimeout(function () {
+        arenaNextTimer = null;
+        if (arena.phase === "playing") {
+          nextArenaQuestion();
+        }
+      }, 380);
+      return;
+    }
+
+    arena.combo = 0;
+    arena.lives -= 1;
+    arena.answerState = "wrong";
+    updateArenaHud();
+    renderArena();
+
+    if (arena.lives <= 0) {
+      arenaNextTimer = window.setTimeout(function () {
+        arenaNextTimer = null;
+        endArena("lives");
+      }, 780);
+      return;
+    }
+
+    arenaNextTimer = window.setTimeout(function () {
+      arenaNextTimer = null;
+      if (arena.phase === "playing") {
+        nextArenaQuestion();
+      }
+    }, 900);
+  }
+
+  function endArena(reason) {
+    if (state.arena.phase !== "playing") {
+      return;
+    }
+    stopArenaTimers();
+    const arena = state.arena;
+    arena.phase = "over";
+    arena.lastReason = reason || "time";
+    arena.paused = false;
+
+    const previousBest = arena.records.length ? arena.records[0].score : 0;
+    if (arena.score > 0 && arena.totalAnswered > 0) {
+      const record = {
+        score: arena.score,
+        combo: arena.maxCombo,
+        correct: arena.correctCount,
+        total: arena.totalAnswered,
+        date: Date.now()
+      };
+      arena.records.push(record);
+      arena.records.sort(function (left, right) {
+        return right.score - left.score;
+      });
+      arena.records = arena.records.slice(0, 10);
+      arena.lastRecord = arena.score > previousBest ? record : null;
+      saveArena();
+    }
+
+    renderArena();
+    const best = arena.records.length ? arena.records[0].score : 0;
+    toast(
+      arena.lastRecord
+        ? "Новый личный рекорд: " + arena.score + " очков!"
+        : "Игра окончена: " + arena.score + " очков. Рекорд — " + best + ".",
+      arena.lastRecord ? "success" : "info"
+    );
+  }
+
+  function pauseArena() {
+    if (state.arena.phase !== "playing" || state.arena.paused) {
+      return;
+    }
+    state.arena.paused = true;
+    if (arenaTimer) {
+      window.clearInterval(arenaTimer);
+      arenaTimer = null;
+    }
+    if (arenaNextTimer) {
+      window.clearTimeout(arenaNextTimer);
+      arenaNextTimer = null;
+    }
+  }
+
+  function resumeArena() {
+    if (state.arena.phase !== "playing" || !state.arena.paused) {
+      return;
+    }
+    if (document.hidden) {
+      return;
+    }
+    state.arena.paused = false;
+    if (!arenaTimer) {
+      arenaTimer = window.setInterval(arenaTick, 1000);
+    }
+    // Пауза могла прервать таймер перехода к следующему вопросу.
+    if (state.arena.locked && state.arena.answerState) {
+      if (state.arena.lives <= 0) {
+        endArena("lives");
+        return;
+      }
+      arenaNextTimer = window.setTimeout(function () {
+        arenaNextTimer = null;
+        if (state.arena.phase === "playing") {
+          nextArenaQuestion();
+        }
+      }, 280);
+    }
+    updateArenaHud();
+  }
+
+  function renderArenaRecords() {
+    const wrap = makeEl("div", "arena-records");
+    wrap.append(makeEl("p", "arena-records__title", "Личные рекорды"));
+    if (!state.arena.records.length) {
+      wrap.append(
+        makeEl("p", "trainer__association-hint", "Пока пусто — сыграйте первый раунд.")
+      );
+      return wrap;
+    }
+
+    const list = makeEl("ol", "arena-records__list");
+    state.arena.records.slice(0, 5).forEach(function (record, index) {
+      const item = makeEl(
+        "li",
+        "arena-record" + (index === 0 ? " arena-record--best" : "")
+      );
+      item.append(makeEl("span", "arena-record__rank", String(index + 1)));
+      item.append(
+        makeEl(
+          "span",
+          "arena-record__score",
+          record.score + " очков · комбо " + record.combo
+        )
+      );
+      item.append(
+        makeEl(
+          "span",
+          "arena-record__date",
+          record.date ? formatDate(record.date) : "—"
+        )
+      );
+      item.append(
+        makeEl(
+          "span",
+          "arena-chip",
+          record.correct + "/" + record.total
+        )
+      );
+      list.append(item);
+    });
+    wrap.append(list);
+    return wrap;
+  }
+
+  function renderArenaIntro() {
+    const panel = makeEl("section", "arena-intro");
+    panel.append(makeEl("span", "arena-intro__badge", "Спринт · 60 секунд"));
+    panel.append(makeEl("h2", "", "Словесный спринт"));
+    panel.append(
+      makeEl(
+        "p",
+        "",
+        "Выбирайте правильный перевод на скорость. Серия правильных ответов усиливает множитель, ошибки сбрасывают комбо и отнимают жизнь."
+      )
+    );
+
+    const rules = makeEl("ul", "arena-rules");
+    [
+      ["60 секунд", "Один раунд — один рывок"],
+      ["3 жизни", "Ошибка отнимает сердце"],
+      ["×2 и ×3", "Комбо после 3 и 6 ответов"]
+    ].forEach(function (rule) {
+      const item = makeEl("li");
+      item.append(makeEl("strong", "", rule[0]));
+      item.append(document.createTextNode(rule[1]));
+      rules.append(item);
+    });
+    panel.append(rules);
+
+    const start = makeEl("button", "btn btn--primary arena-start", "Начать спринт");
+    start.type = "button";
+    start.dataset.arenaAction = "start";
+    panel.append(start);
+
+    panel.append(renderArenaRecords());
+    return panel;
+  }
+
+  function renderArenaQuestion() {
+    const arena = state.arena;
+    const question = arena.question;
+    if (!question) {
+      return null;
+    }
+
+    const panel = makeEl("section", "panel arena-question");
+    const top = makeEl("div", "arena-question__top");
+    top.append(
+      makeEl(
+        "span",
+        "arena-round",
+        "Раунд · " + (arena.totalAnswered + 1) + " · " + arena.timeLeft + " сек"
+      )
+    );
+    const multiplier = arenaMultiplier(arena.combo);
+    const pill = makeEl(
+      "span",
+      "arena-combo-pill" + (multiplier > 1 ? " is-hot" : ""),
+      multiplier > 1 ? "Комбо ×" + multiplier : "Комбо ×1"
+    );
+    top.append(pill);
+    panel.append(top);
+
+    const prompt = makeEl("div", "arena-prompt");
+    prompt.append(
+      makeEl(
+        "span",
+        "arena-prompt__lang",
+        question.promptLang === "en" ? "English" : "Русский"
+      )
+    );
+    prompt.append(makeEl("p", "arena-prompt__word", question.prompt));
+    panel.append(prompt);
+
+    const options = makeEl("div", "arena-options");
+    question.options.forEach(function (option) {
+      const button = makeEl("button", "arena-option", option);
+      button.type = "button";
+      button.dataset.value = option;
+      if (arena.answerState) {
+        button.disabled = true;
+        if (normalize(option) === normalize(question.answer)) {
+          button.classList.add("is-correct");
+        } else if (normalize(option) === normalize(arena.selected)) {
+          button.classList.add("is-wrong");
+        } else {
+          button.classList.add("is-muted");
+        }
+      }
+      options.append(button);
+    });
+    panel.append(options);
+
+    if (arena.answerState) {
+      const correct = arena.answerState === "correct";
+      const feedback = makeEl(
+        "p",
+        "arena-feedback " + (correct ? "is-correct" : "is-wrong"),
+        correct
+          ? "Точно! Ещё один шаг к комбо."
+          : "Правильно: " +
+            question.answer +
+            ". Комбо сброшено, жизнь потеряна."
+      );
+      panel.append(feedback);
+    }
+
+    return panel;
+  }
+
+  function renderArenaResult() {
+    const arena = state.arena;
+    const panel = makeEl("section", "arena-result");
+
+    const title =
+      arena.lastReason === "lives"
+        ? "Жизни закончились"
+        : arena.lastReason === "time"
+          ? "Время вышло!"
+          : "Раунд завершён";
+    panel.append(makeEl("h2", "", title));
+    panel.append(makeEl("p", "arena-result__score", String(arena.score)));
+
+    if (arena.lastRecord) {
+      panel.append(
+        makeEl("span", "arena-intro__badge", "Новый личный рекорд!")
+      );
+    }
+
+    const stats = makeEl("div", "arena-result__stats");
+    stats.append(
+      makeEl(
+        "span",
+        "arena-chip",
+        "Правильно: " + arena.correctCount + " из " + arena.totalAnswered
+      )
+    );
+    stats.append(makeEl("span", "arena-chip", "Макс. комбо: " + arena.maxCombo));
+    const accuracy = arena.totalAnswered
+      ? Math.round((arena.correctCount / arena.totalAnswered) * 100)
+      : 0;
+    stats.append(makeEl("span", "arena-chip", "Точность: " + accuracy + "%"));
+    panel.append(stats);
+
+    const again = makeEl("button", "btn btn--primary play-again", "Играть снова");
+    again.type = "button";
+    again.dataset.arenaAction = "start";
+    panel.append(again);
+    panel.append(renderArenaRecords());
+    return panel;
+  }
+
+  function renderArena() {
+    const total = state.words.length;
+    if (!total) {
+      resetArenaRound("idle");
+      els.arenaHud.hidden = true;
+      els.arenaEmpty.hidden = false;
+      els.arenaStage.replaceChildren();
+      return;
+    }
+
+    els.arenaEmpty.hidden = true;
+    els.arenaHud.hidden = false;
+    updateArenaHud();
+
+    if (state.arena.phase === "playing") {
+      if (!state.arena.question) {
+        nextArenaQuestion();
+        return;
+      }
+      els.arenaStage.replaceChildren(renderArenaQuestion() || renderArenaIntro());
+      return;
+    }
+
+    if (state.arena.phase === "over") {
+      els.arenaStage.replaceChildren(renderArenaResult());
+      return;
+    }
+
+    els.arenaStage.replaceChildren(renderArenaIntro());
+  }
+
+  function handleArenaClick(event) {
+    const action = event.target.closest("[data-arena-action]");
+    if (action) {
+      if (action.dataset.arenaAction === "start") {
+        startArena();
+      }
+      return;
+    }
+
+    const option = event.target.closest(".arena-option");
+    if (option && !option.disabled) {
+      answerArena(option.dataset.value);
+    }
   }
 
   /* ==========================================================

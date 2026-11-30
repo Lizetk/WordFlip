@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="WordFlip — минималистичные флэш-карточки для изучения английских и русских слов. Работает офлайн, данные хранятся в браузере.">
-  <meta name="theme-color" content="#5b5bd6">
+  <meta name="theme-color" content="#0a0c13">
   <title>WordFlip — карточки для изучения слов</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235b5bd6'/%3E%3Cstop offset='1' stop-color='%23a855f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Crect x='19' y='18' width='20' height='28' rx='5' fill='%23ffffff' opacity='.65' transform='rotate(-8 29 32)'/%3E%3Crect x='27' y='16' width='20' height='28' rx='5' fill='%23ffffff' transform='rotate(8 37 30)'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
@@ -26,12 +26,20 @@
       </div>
 
       <div class="header-actions">
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Сменить тему" title="Сменить тему">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5"></circle>
-            <path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"></path>
-          </svg>
-        </button>
+        <div class="skin-switch" role="group" aria-label="Стиль интерфейса">
+          <button class="skin-switch__btn" type="button" data-skin="classic" aria-pressed="true" aria-label="Скин: Классика" title="Классический тёмный">
+            <span class="skin-switch__dot skin-switch__dot--classic" aria-hidden="true"></span>
+            <span class="skin-switch__label">Классика</span>
+          </button>
+          <button class="skin-switch__btn" type="button" data-skin="neon" aria-pressed="false" aria-label="Скин: Неон" title="Киберпанк / неон">
+            <span class="skin-switch__dot skin-switch__dot--neon" aria-hidden="true"></span>
+            <span class="skin-switch__label">Неон</span>
+          </button>
+          <button class="skin-switch__btn" type="button" data-skin="terminal" aria-pressed="false" aria-label="Скин: Retro Terminal" title="Ретро-терминал">
+            <span class="skin-switch__dot skin-switch__dot--terminal" aria-hidden="true"></span>
+            <span class="skin-switch__label">Retro Terminal</span>
+          </button>
+        </div>
         <button id="sync-open" class="icon-btn sync-btn" type="button" aria-label="Синхронизация с GitHub" title="Синхронизация с GitHub">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M17.5 18.5a4.5 4.5 0 0 0 .6-8.96A6 6 0 0 0 6.3 8.9 4.5 4.5 0 0 0 7 18.5"></path>
@@ -53,6 +61,12 @@
         <button id="view-tab-schedule" class="view-switch__tab" type="button" role="tab" data-view="schedule" aria-selected="false" aria-controls="view-schedule" tabindex="-1">
           Расписание
           <span id="schedule-badge" class="view-switch__badge" hidden aria-hidden="true"></span>
+        </button>
+        <button id="view-tab-smart" class="view-switch__tab" type="button" role="tab" data-view="smart" aria-selected="false" aria-controls="view-smart" tabindex="-1">
+          Умное запоминание
+        </button>
+        <button id="view-tab-arena" class="view-switch__tab" type="button" role="tab" data-view="arena" aria-selected="false" aria-controls="view-arena" tabindex="-1">
+          Игровая арена
         </button>
       </div>
 
@@ -216,6 +230,81 @@
           <ul id="schedule-list" class="schedule-list"></ul>
           <button id="schedule-more" class="btn btn--ghost schedule-more" type="button" hidden>Показать ещё</button>
         </section>
+      </section>
+
+      <section id="view-smart" class="view" role="tabpanel" aria-labelledby="view-tab-smart" hidden>
+        <div id="smart-bar" class="panel smart-bar">
+          <div class="smart-bar__stats">
+            <p id="smart-count" class="smart-count">Освоено: 0 из 0</p>
+            <p id="smart-sub" class="smart-sub">Активное припоминание вместо зубрёжки</p>
+            <div id="smart-progress" class="progress" role="progressbar" aria-label="Освоение слов" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span id="smart-progress-bar"></span>
+            </div>
+          </div>
+          <div class="smart-bar__actions">
+            <div class="smart-modes" role="group" aria-label="Режим умного запоминания">
+              <button class="smart-mode" type="button" data-smart-mode="meaning" aria-pressed="true">Смысл</button>
+              <button class="smart-mode" type="button" data-smart-mode="assoc" aria-pressed="false">Ассоциации</button>
+              <button class="smart-mode" type="button" data-smart-mode="focus" aria-pressed="false">Фокус</button>
+            </div>
+            <button id="smart-reset" class="btn btn--ghost smart-reset" type="button">Сбросить прогресс</button>
+          </div>
+        </div>
+
+        <div id="smart-stage" class="smart-stage"></div>
+
+        <div id="smart-empty" class="empty" hidden>
+          <div class="empty__icon" aria-hidden="true">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V17h5v-1.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"></path>
+              <path d="M9.5 20h5"></path>
+            </svg>
+          </div>
+          <h3>Пока нечего тренировать</h3>
+          <p>Добавьте несколько слов в «Карточках» — тренажёр сам подберёт задания и сфокусируется на сложных словах.</p>
+          <button id="smart-empty-action" class="btn btn--primary" type="button">Перейти к карточкам</button>
+        </div>
+      </section>
+
+      <section id="view-arena" class="view" role="tabpanel" aria-labelledby="view-tab-arena" hidden>
+        <div id="arena-hud" class="panel arena-hud" hidden>
+          <div class="arena-stat">
+            <span class="arena-stat__label">Очки</span>
+            <strong id="arena-score" class="arena-stat__value">0</strong>
+          </div>
+          <div class="arena-stat">
+            <span class="arena-stat__label">Комбо</span>
+            <strong id="arena-combo" class="arena-stat__value arena-stat__value--combo">×1</strong>
+          </div>
+          <div class="arena-stat">
+            <span class="arena-stat__label">Жизни</span>
+            <strong id="arena-lives" class="arena-stat__value arena-stat__value--lives" aria-label="Жизни">♥♥♥</strong>
+          </div>
+          <div class="arena-timer-wrap">
+            <div class="arena-timer-head">
+              <span class="arena-stat__label">Время</span>
+              <strong id="arena-timer" class="arena-stat__value arena-stat__value--timer">60</strong>
+            </div>
+            <div id="arena-timer-progress" class="progress arena-timer-progress" role="progressbar" aria-label="Оставшееся время" aria-valuemin="0" aria-valuemax="60" aria-valuenow="60">
+              <span id="arena-timer-bar"></span>
+            </div>
+          </div>
+        </div>
+
+        <div id="arena-stage" class="arena-stage"></div>
+
+        <div id="arena-empty" class="empty" hidden>
+          <div class="empty__icon" aria-hidden="true">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 4h10v3a5 5 0 0 1-10 0V4Z"></path>
+              <path d="M7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3"></path>
+              <path d="M12 12v5M8 21h8M9.5 17h5"></path>
+            </svg>
+          </div>
+          <h3>Арена ждёт бойцов</h3>
+          <p>Для старта нужно хотя бы одно слово в колоде. Добавьте слова — игра сама подставит заглушки, если их меньше четырёх.</p>
+          <button id="arena-empty-action" class="btn btn--primary" type="button">Добавить слова</button>
+        </div>
       </section>
     </main>
 
