@@ -3068,6 +3068,384 @@ dialog {
 }
 
 /* ============================================================
+   Intensive — 5 learning methods
+   ============================================================ */
+.intensive-home {
+  display: flex;
+  justify-content: center;
+}
+
+.intensive-hero {
+  position: relative;
+  width: min(100%, 760px);
+  padding: clamp(24px, 5vw, 42px);
+  overflow: hidden;
+  text-align: center;
+}
+
+.intensive-hero::after {
+  content: "";
+  position: absolute;
+  top: -130px;
+  right: -90px;
+  width: 300px;
+  height: 300px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent), transparent 68%);
+}
+
+.intensive-hero__eyebrow {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--accent-ink);
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.intensive-hero h2 {
+  position: relative;
+  z-index: 1;
+  margin-top: 14px;
+  font-size: clamp(1.85rem, 1.25rem + 2.6vw, 2.8rem);
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+}
+
+.intensive-hero__lead {
+  position: relative;
+  z-index: 1;
+  max-width: 590px;
+  margin: 12px auto 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.intensive-steps {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 640px;
+  margin: 24px auto 0;
+  padding: 0;
+  list-style: none;
+}
+
+.intensive-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font-size: 0.7rem;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.intensive-step__num {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.intensive-start {
+  position: relative;
+  z-index: 1;
+  min-width: 220px;
+  margin-top: 26px;
+  padding: 14px 34px;
+  font-size: 1rem;
+}
+
+.intensive-home__note {
+  position: relative;
+  z-index: 1;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.intensive-session {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.intensive-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  padding: 16px clamp(14px, 3vw, 20px);
+}
+
+.intensive-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 18px;
+}
+
+.intensive-card {
+  padding: clamp(20px, 4vw, 30px);
+}
+
+.intensive-word-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  max-width: 100%;
+}
+
+.intensive-word-line .trainer__word {
+  margin: 0;
+}
+
+.intensive-options {
+  position: relative;
+  z-index: 1;
+}
+
+.intensive-build {
+  margin-top: 4px;
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.intensive-build.is-correct {
+  border-color: var(--success);
+  background: var(--success-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 16%, transparent);
+}
+
+.intensive-build.is-wrong {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.intensive-build__hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.letter-tile.is-used {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.intensive-letters {
+  margin-top: 2px;
+}
+
+.intensive-input-row {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.intensive-input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
+.intensive-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.intensive-input:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+
+.intensive-input-hint {
+  position: relative;
+  z-index: 1;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.intensive-feedback {
+  margin-top: 16px;
+}
+
+.intensive-answer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.intensive-answer__label {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.intensive-answer__word {
+  color: var(--accent-ink);
+  font-size: 1.02rem;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.intensive-feedback__chosen {
+  color: var(--danger);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.intensive-complete {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 560px);
+  margin: clamp(10px, 4vh, 40px) auto 0;
+  padding: clamp(28px, 5vw, 44px);
+  text-align: center;
+  animation: card-in 0.3s var(--ease);
+}
+
+.intensive-complete__icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 1.8rem;
+  font-weight: 800;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.intensive-complete h2 {
+  font-size: clamp(1.35rem, 1.05rem + 1.4vw, 1.8rem);
+  letter-spacing: -0.03em;
+}
+
+.intensive-complete__text {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.intensive-complete__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+:root[data-skin="neon"] .intensive-hero,
+:root[data-skin="neon"] .intensive-bar,
+:root[data-skin="neon"] .intensive-card,
+:root[data-skin="neon"] .intensive-complete {
+  box-shadow: 0 0 0 1px rgb(34 211 238 / 0.1), 0 22px 60px -34px rgb(34 211 238 / 0.55), 0 0 34px -22px rgb(244 114 182 / 0.45);
+}
+
+:root[data-skin="neon"] .intensive-hero h2,
+:root[data-skin="neon"] .intensive-step__num,
+:root[data-skin="neon"] .intensive-answer__word {
+  text-shadow: 0 0 18px rgb(34 211 238 / 0.55), 0 0 34px rgb(244 114 182 / 0.3);
+}
+
+:root[data-skin="neon"] .intensive-step,
+:root[data-skin="neon"] .letter-tile,
+:root[data-skin="neon"] .intensive-input {
+  box-shadow: 0 0 16px -12px rgb(34 211 238 / 0.75);
+}
+
+:root[data-skin="neon"] .intensive-build.is-correct {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 16%, transparent), 0 0 26px -10px var(--success);
+}
+
+:root[data-skin="neon"] .intensive-complete__icon {
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--success) 12%, transparent), 0 0 30px -8px var(--success);
+}
+
+:root[data-skin="terminal"] .intensive-hero h2,
+:root[data-skin="terminal"] .intensive-step__num,
+:root[data-skin="terminal"] .intensive-answer__word,
+:root[data-skin="terminal"] .intensive-complete h2 {
+  text-shadow: 0 0 12px rgb(51 255 102 / 0.32);
+}
+
+:root[data-skin="terminal"] .intensive-step,
+:root[data-skin="terminal"] .letter-tile,
+:root[data-skin="terminal"] .intensive-input {
+  border-color: var(--border-strong);
+  background: #040a06;
+  box-shadow: inset 0 0 0 1px rgb(51 255 102 / 0.04), 0 0 18px -14px rgb(51 255 102 / 0.65);
+}
+
+:root[data-skin="terminal"] .intensive-step__num {
+  border: 1px solid var(--border-strong);
+  background: #040a06;
+}
+
+:root[data-skin="terminal"] .intensive-build.is-correct {
+  box-shadow: inset 0 0 0 1px rgb(51 255 102 / 0.45), 0 0 18px -10px rgb(51 255 102 / 0.7);
+}
+
+@media (max-width: 560px) {
+  .intensive-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .intensive-input-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .intensive-start {
+    width: 100%;
+  }
+}
+
+/* ============================================================
    Skin details: Retro Terminal
    ============================================================ */
 :root[data-skin="terminal"] body {

@@ -53,6 +53,15 @@
     focus: "Умный фокус"
   };
 
+  const INTENSIVE_METHODS = [
+    "Знакомство",
+    "Выбор перевода",
+    "Обратный выбор",
+    "Сборка из букв",
+    "Ручной ввод"
+  ];
+  const INTENSIVE_LIMIT = 20;
+
   const ARENA_DURATION = 60;
   const ARENA_LIVES = 3;
 
@@ -113,6 +122,19 @@
       lastRecord: null,
       lastReason: ""
     },
+    intensive: {
+      phase: "home",
+      words: [],
+      order: [],
+      stage: 0,
+      index: 0,
+      answerState: "",
+      selected: "",
+      build: [],
+      letters: [],
+      options: [],
+      inputValue: ""
+    },
     pendingImport: [],
     importStep: 1,
     sync: {
@@ -133,6 +155,7 @@
   let lastScheduleDay = "";
   let arenaTimer = null;
   let arenaNextTimer = null;
+  let intensiveTimer = null;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
@@ -334,11 +357,30 @@
     if (!english || !russian) {
       return null;
     }
-    return {
+    const word = {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : uid(),
       english: english,
       russian: russian
     };
+
+    // Необязательные подсказки карточки: показываем их в «Интенсиве»,
+    // если они были в импортированных данных.
+    const transcription = cleanText(
+      raw.transcription != null ? raw.transcription :
+        raw.transcript != null ? raw.transcript : ""
+    );
+    const example = cleanText(
+      raw.example != null ? raw.example :
+        raw.exampleEn != null ? raw.exampleEn : ""
+    );
+    if (transcription) {
+      word.transcription = transcription;
+    }
+    if (example) {
+      word.example = example;
+    }
+
+    return word;
   }
 
   function normalizeWordList(input) {
@@ -971,6 +1013,22 @@
       reviewProgressBar: document.getElementById("review-progress-bar"),
       reviewRestart: document.getElementById("review-restart"),
 
+      viewIntensive: document.getElementById("view-intensive"),
+      intensiveHome: document.getElementById("intensive-home"),
+      intensiveStart: document.getElementById("intensive-start"),
+      intensiveHomeNote: document.getElementById("intensive-home-note"),
+      intensiveSession: document.getElementById("intensive-session"),
+      intensiveCount: document.getElementById("intensive-count"),
+      intensiveMethod: document.getElementById("intensive-method"),
+      intensiveProgress: document.getElementById("intensive-progress"),
+      intensiveProgressBar: document.getElementById("intensive-progress-bar"),
+      intensiveReset: document.getElementById("intensive-reset"),
+      intensiveStage: document.getElementById("intensive-stage"),
+      intensiveComplete: document.getElementById("intensive-complete"),
+      intensiveCompleteText: document.getElementById("intensive-complete-text"),
+      intensiveAgain: document.getElementById("intensive-again"),
+      intensiveHomeBtn: document.getElementById("intensive-home-btn"),
+
       viewSchedule: document.getElementById("view-schedule"),
       scheduleBadge: document.getElementById("schedule-badge"),
       scheduleBar: document.getElementById("schedule-bar"),
@@ -1126,6 +1184,18 @@
       els.wordInput.focus();
       els.wordInput.scrollIntoView({ behavior: "smooth", block: "center" });
     });
+
+    els.intensiveStart.addEventListener("click", startIntensive);
+    els.intensiveReset.addEventListener("click", function () {
+      resetIntensive();
+    });
+    els.intensiveAgain.addEventListener("click", startIntensive);
+    els.intensiveHomeBtn.addEventListener("click", function () {
+      resetIntensive();
+    });
+    els.intensiveStage.addEventListener("click", handleIntensiveStageClick);
+    els.intensiveStage.addEventListener("keydown", handleIntensiveStageKeydown);
+    els.intensiveStage.addEventListener("input", handleIntensiveStageInput);
 
     els.wordInput.addEventListener("input", updateDetection);
     els.addForm.addEventListener("submit", handleAdd);
@@ -1357,6 +1427,7 @@
   function renderViews() {
     els.viewCards.hidden = state.view !== "cards";
     els.viewReview.hidden = state.view !== "review";
+    els.viewIntensive.hidden = state.view !== "intensive";
     els.viewSchedule.hidden = state.view !== "schedule";
     els.viewSmart.hidden = state.view !== "smart";
     els.viewArena.hidden = state.view !== "arena";
@@ -1369,12 +1440,18 @@
   }
 
   function setView(view) {
-    if (["cards", "review", "schedule", "smart", "arena"].indexOf(view) === -1) {
+    if (["cards", "review", "intensive", "schedule", "smart", "arena"].indexOf(view) === -1) {
       return;
     }
 
     if (state.view === "arena" && view !== "arena") {
       pauseArena();
+    }
+
+    // Уход с вкладки «Интенсив» всегда прерывает текущую сессию:
+    // при возврате пользователь увидит главный экран.
+    if (state.view === "intensive" && view !== "intensive") {
+      resetIntensive({ silent: true });
     }
 
     state.view = view;
@@ -1384,6 +1461,8 @@
       ensureReviewStarted();
       reconcileReview();
       renderReview();
+    } else if (view === "intensive") {
+      renderIntensive();
     } else if (view === "schedule") {
       state.schedule.flipped = false;
       renderSchedule();
@@ -2681,6 +2760,8 @@
 
     if (state.view === "review") {
       renderReview();
+    } else if (state.view === "intensive") {
+      renderIntensive();
     } else if (state.view === "schedule") {
       renderSchedule();
     } else if (state.view === "smart") {
@@ -5683,6 +5764,708 @@
     const option = event.target.closest(".arena-option");
     if (option && !option.disabled) {
       answerArena(option.dataset.value);
+    }
+  }
+
+  /* ==========================================================
+     Intensive — 5 learning methods in one session
+     ========================================================== */
+
+  function clearIntensiveTimer() {
+    if (intensiveTimer) {
+      window.clearTimeout(intensiveTimer);
+      intensiveTimer = null;
+    }
+  }
+
+  function resetIntensive(options) {
+    const opts = options || {};
+    clearIntensiveTimer();
+
+    const intensive = state.intensive;
+    intensive.phase = "home";
+    intensive.words = [];
+    intensive.order = [];
+    intensive.stage = 0;
+    intensive.index = 0;
+    intensive.answerState = "";
+    intensive.selected = "";
+    intensive.build = [];
+    intensive.letters = [];
+    intensive.options = [];
+    intensive.inputValue = "";
+
+    if (!opts.silent) {
+      renderIntensive();
+    }
+  }
+
+  function startIntensive() {
+    clearIntensiveTimer();
+
+    const intensive = state.intensive;
+    intensive.words = shuffleArray(state.words).slice(0, INTENSIVE_LIMIT);
+
+    if (!intensive.words.length) {
+      resetIntensive();
+      return;
+    }
+
+    intensive.phase = "playing";
+    intensive.stage = 0;
+    intensive.order = shuffleArray(intensive.words);
+    intensive.index = 0;
+    prepareIntensiveQuestion();
+    renderIntensive();
+  }
+
+  function currentIntensiveWord() {
+    const intensive = state.intensive;
+    return intensive.order[intensive.index] || null;
+  }
+
+  function createIntensiveLetters(word) {
+    return shuffleArray(
+      Array.from(String(word || "")).map(function (char, index) {
+        return { id: "letter-" + index + "-" + char, char: char };
+      })
+    );
+  }
+
+  function prepareIntensiveQuestion() {
+    const intensive = state.intensive;
+    const word = currentIntensiveWord();
+
+    intensive.answerState = "";
+    intensive.selected = "";
+    intensive.build = [];
+    intensive.inputValue = "";
+    intensive.letters = word ? createIntensiveLetters(word.english) : [];
+    intensive.options = [];
+
+    if (word && (intensive.stage === 1 || intensive.stage === 2)) {
+      const field = intensive.stage === 1 ? "russian" : "english";
+      const decoys = intensive.stage === 1 ? DECOY_RU : DECOY_EN;
+      const correct = field === "russian" ? word.russian : word.english;
+      intensive.options = buildIntensiveOptions(correct, field, decoys);
+    }
+  }
+
+  function renderIntensive() {
+    if (!els.viewIntensive) {
+      return;
+    }
+
+    const intensive = state.intensive;
+    els.intensiveHome.hidden = intensive.phase !== "home";
+    els.intensiveSession.hidden = intensive.phase !== "playing";
+    els.intensiveComplete.hidden = intensive.phase !== "complete";
+
+    if (intensive.phase === "home") {
+      renderIntensiveHome();
+    } else if (intensive.phase === "playing") {
+      renderIntensiveStage();
+    } else {
+      renderIntensiveComplete();
+    }
+  }
+
+  function renderIntensiveHome() {
+    const count = state.words.length;
+    els.intensiveStart.disabled = count === 0;
+
+    if (count === 0) {
+      els.intensiveHomeNote.textContent =
+        "В базе пока нет слов. Добавьте их во вкладке «Карточки», чтобы начать тренировку.";
+    } else if (count < INTENSIVE_LIMIT) {
+      els.intensiveHomeNote.textContent =
+        "В базе " + count + " " + plural(count, "слово", "слова", "слов") +
+        " — в тренировку войдут все доступные.";
+    } else {
+      els.intensiveHomeNote.textContent =
+        "Будет выбрано 20 случайных слов без повторов. Каждый этап перемешивает порядок заново.";
+    }
+  }
+
+  function renderIntensiveComplete() {
+    const count = state.intensive.words.length;
+    els.intensiveCompleteText.textContent = "Изучено слов: " + count;
+  }
+
+  function renderIntensiveStage() {
+    const intensive = state.intensive;
+    const word = currentIntensiveWord();
+
+    if (!word) {
+      completeIntensive();
+      return;
+    }
+
+    const total = intensive.words.length;
+    const done = intensive.stage * total + intensive.index;
+    const percent = total ? Math.round((done / (total * INTENSIVE_METHODS.length)) * 100) : 0;
+
+    els.intensiveCount.textContent =
+      "Этап " + (intensive.stage + 1) + "/" + INTENSIVE_METHODS.length +
+      " • Слово " + (intensive.index + 1) + "/" + total;
+    els.intensiveMethod.textContent = INTENSIVE_METHODS[intensive.stage];
+    els.intensiveProgress.setAttribute("aria-valuenow", String(percent));
+    els.intensiveProgressBar.style.width = percent + "%";
+
+    els.intensiveStage.replaceChildren(renderIntensiveStageCard(word));
+
+    // На этапах 1 и 2 английское слово видно сразу — озвучиваем его.
+    if (!intensive.answerState && (intensive.stage === 0 || intensive.stage === 1)) {
+      autoSpeakIntensive(word.english);
+    }
+  }
+
+  function intensiveEl(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text != null) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  function createIntensiveSpeakLine(word) {
+    const line = intensiveEl("div", "intensive-word-line");
+    line.append(
+      intensiveEl("p", "trainer__word", word),
+      createSpeakButton(word)
+    );
+    return line;
+  }
+
+  function createIntensiveAction(label, action, modifier) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn " + (modifier || "btn--ghost");
+    button.dataset.intensiveAction = action;
+    button.textContent = label;
+    return button;
+  }
+
+  function createIntensiveTop() {
+    const intensive = state.intensive;
+    const top = intensiveEl("div", "trainer__top");
+    top.append(
+      intensiveEl(
+        "span",
+        "trainer__eyebrow",
+        "Этап " + (intensive.stage + 1) + " · " + INTENSIVE_METHODS[intensive.stage]
+      ),
+      intensiveEl(
+        "span",
+        "trainer__streak",
+        "Слово " + (intensive.index + 1) + " из " + intensive.words.length
+      )
+    );
+    return top;
+  }
+
+  function renderIntensiveStageCard(word) {
+    const intensive = state.intensive;
+    const card = intensiveEl("div", "panel trainer intensive-card");
+    card.append(createIntensiveTop());
+
+    if (intensive.stage === 0) {
+      return renderIntensiveIntro(card, word);
+    }
+    if (intensive.stage === 1) {
+      return renderIntensiveChoice(card, word, "russian", DECOY_RU, "Выберите перевод");
+    }
+    if (intensive.stage === 2) {
+      return renderIntensiveChoice(card, word, "english", DECOY_EN, "Выберите английское слово");
+    }
+    if (intensive.stage === 3) {
+      return renderIntensiveBuild(card, word);
+    }
+    return renderIntensiveInput(card, word);
+  }
+
+  function renderIntensiveIntro(card, word) {
+    const prompt = intensiveEl("div", "trainer__prompt");
+    prompt.append(
+      intensiveEl("p", "trainer__caption", "Английское слово"),
+      createIntensiveSpeakLine(word.english)
+    );
+
+    const transcription = cleanText(
+      word.transcription != null ? word.transcription :
+        word.transcript != null ? word.transcript : ""
+    );
+    const example = cleanText(
+      word.example != null ? word.example :
+        word.exampleEn != null ? word.exampleEn : ""
+    );
+
+    if (transcription) {
+      prompt.append(intensiveEl("p", "trainer__hint", transcription));
+    }
+    if (example) {
+      prompt.append(intensiveEl("p", "trainer__hint", "Пример: " + example));
+    }
+
+    const pair = intensiveEl("p", "trainer__pair");
+    pair.append(
+      intensiveEl("span", null, "Перевод: "),
+      intensiveEl("strong", null, word.russian)
+    );
+    prompt.append(pair);
+
+    const actions = intensiveEl("div", "trainer__actions");
+    actions.append(createIntensiveAction("Дальше", "next", "btn--primary"));
+
+    card.append(prompt, actions);
+    return card;
+  }
+
+  function buildIntensiveOptions(correct, field, decoys) {
+    const values = [correct];
+    const seen = new Set([normalize(correct)]);
+    const pool = shuffleArray(
+      state.words
+        .map(function (word) {
+          return word[field];
+        })
+        .filter(function (value) {
+          return cleanText(value) && !seen.has(normalize(value));
+        })
+    );
+
+    pool.forEach(function (value) {
+      if (values.length >= 4 || seen.has(normalize(value))) {
+        return;
+      }
+      seen.add(normalize(value));
+      values.push(value);
+    });
+
+    shuffleArray(decoys).forEach(function (value) {
+      if (values.length >= 4 || seen.has(normalize(value))) {
+        return;
+      }
+      seen.add(normalize(value));
+      values.push(value);
+    });
+
+    return shuffleArray(values);
+  }
+
+  function renderIntensiveChoice(card, word, field, decoys, caption) {
+    const intensive = state.intensive;
+    const correct = field === "russian" ? word.russian : word.english;
+    const prompt = intensiveEl("div", "trainer__prompt");
+    prompt.append(intensiveEl("p", "trainer__caption", caption));
+
+    if (field === "russian") {
+      prompt.append(createIntensiveSpeakLine(word.english));
+    } else {
+      prompt.append(intensiveEl("p", "trainer__word", word.russian));
+    }
+
+    const options = intensiveEl("div", "trainer__options intensive-options");
+    intensive.options.forEach(function (value) {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "trainer-option";
+      option.dataset.intensiveOption = value;
+      option.textContent = value;
+
+      if (intensive.answerState) {
+        option.disabled = true;
+        if (normalize(value) === normalize(correct)) {
+          option.classList.add("is-correct");
+        } else if (
+          intensive.answerState === "wrong" &&
+          normalize(value) === normalize(intensive.selected)
+        ) {
+          option.classList.add("is-wrong");
+        } else {
+          option.classList.add("is-muted");
+        }
+      }
+
+      options.append(option);
+    });
+
+    card.append(prompt, options);
+
+    if (intensive.answerState) {
+      card.append(renderIntensiveFeedback(word, intensive.answerState === "correct"));
+      card.append(renderIntensiveNextActions());
+    }
+
+    return card;
+  }
+
+  function renderIntensiveReveal(word) {
+    const reveal = intensiveEl("div", "intensive-answer");
+    reveal.append(
+      intensiveEl("span", "intensive-answer__label", "Правильный ответ:"),
+      intensiveEl("strong", "intensive-answer__word", word.english),
+      createSpeakButton(word.english)
+    );
+    return reveal;
+  }
+
+  function renderIntensiveFeedback(word, correct) {
+    const intensive = state.intensive;
+    const box = intensiveEl(
+      "div",
+      "trainer__feedback intensive-feedback " +
+        (correct ? "trainer__feedback--correct" : "trainer__feedback--wrong")
+    );
+    box.append(
+      intensiveEl("p", "trainer__feedback-title", correct ? "Верно!" : "Неверно"),
+      intensiveEl(
+        "p",
+        "trainer__feedback-text",
+        (correct ? "Правильный ответ: " : "Правильный ответ: ") +
+          word.english + " — " + word.russian
+      ),
+      renderIntensiveReveal(word)
+    );
+
+    if (!correct && intensive.selected) {
+      box.append(
+        intensiveEl(
+          "p",
+          "intensive-feedback__chosen",
+          "Ваш ответ: " + intensive.selected
+        )
+      );
+    }
+
+    return box;
+  }
+
+  function renderIntensiveNextActions() {
+    const actions = intensiveEl("div", "trainer__actions");
+    actions.append(createIntensiveAction("Далее", "next", "btn--primary"));
+    return actions;
+  }
+
+  function renderIntensiveBuild(card, word) {
+    const intensive = state.intensive;
+    const prompt = intensiveEl("div", "trainer__prompt");
+    prompt.append(
+      intensiveEl("p", "trainer__caption", "Соберите английское слово по переводу"),
+      intensiveEl("p", "trainer__word", word.russian)
+    );
+    card.append(prompt);
+
+    const build = intensiveEl(
+      "div",
+      "build-answer intensive-build" +
+        (intensive.answerState === "correct" ? " is-correct" : "") +
+        (intensive.answerState === "wrong" ? " is-wrong" : "")
+    );
+    build.setAttribute("aria-live", "polite");
+
+    if (!intensive.build.length) {
+      build.append(
+        intensiveEl("span", "intensive-build__hint", "Нажмите на буквы ниже")
+      );
+    } else {
+      intensive.build.forEach(function (id) {
+        const tile = intensive.letters.find(function (letter) {
+          return letter.id === id;
+        });
+        if (!tile) {
+          return;
+        }
+        const slot = intensiveEl(
+          "span",
+          "build-answer__slot is-filled" + (tile.char === " " ? " is-space" : ""),
+          tile.char === " " ? "" : tile.char
+        );
+        build.append(slot);
+      });
+    }
+
+    const letters = intensiveEl("div", "build-letters intensive-letters");
+    intensive.letters.forEach(function (letter) {
+      const used = intensive.build.indexOf(letter.id) !== -1;
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "letter-tile" + (used ? " is-used" : "");
+      tile.dataset.intensiveLetter = letter.id;
+      tile.textContent = letter.char === " " ? "␣" : letter.char;
+      tile.disabled = Boolean(intensive.answerState) || used;
+      tile.setAttribute(
+        "aria-label",
+        letter.char === " " ? "Пробел" : "Буква " + letter.char
+      );
+      letters.append(tile);
+    });
+
+    card.append(build, letters);
+
+    if (!intensive.answerState) {
+      const actions = intensiveEl("div", "trainer__actions");
+      const cancel = createIntensiveAction("Отменить букву", "cancel-letter");
+      const clear = createIntensiveAction("Очистить", "clear-build");
+      const check = createIntensiveAction("Проверить", "check-build", "btn--primary");
+      cancel.disabled = !intensive.build.length;
+      clear.disabled = !intensive.build.length;
+      check.disabled = !intensive.build.length;
+      actions.append(cancel, clear, check);
+      card.append(actions);
+    } else {
+      card.append(renderIntensiveFeedback(word, intensive.answerState === "correct"));
+      card.append(renderIntensiveNextActions());
+    }
+
+    return card;
+  }
+
+  function renderIntensiveInput(card, word) {
+    const intensive = state.intensive;
+    const prompt = intensiveEl("div", "trainer__prompt");
+    prompt.append(
+      intensiveEl("p", "trainer__caption", "Введите слово на английском"),
+      intensiveEl("p", "trainer__word", word.russian)
+    );
+    card.append(prompt);
+
+    const row = intensiveEl("div", "intensive-input-row");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "intensive-input";
+    input.placeholder = "Например, dream";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = intensive.inputValue;
+    input.disabled = Boolean(intensive.answerState);
+    input.setAttribute("aria-label", "Введите английское слово");
+    row.append(input);
+
+    if (!intensive.answerState) {
+      row.append(createIntensiveAction("Проверить", "check-input", "btn--primary"));
+      card.append(row, intensiveEl("p", "intensive-input-hint", "Нажмите Enter или «Проверить»."));
+    } else {
+      card.append(row);
+      card.append(renderIntensiveFeedback(word, intensive.answerState === "correct"));
+      card.append(renderIntensiveNextActions());
+    }
+
+    return card;
+  }
+
+  function autoSpeakIntensive(text) {
+    if (!cleanText(text) || !canSpeak()) {
+      return;
+    }
+    // Автопроизношение не должно открывать окно входа Puter и не должно
+    // показывать предупреждение на каждом слове, если голоса ещё не загрузились.
+    // Поэтому запускаем системный голос только когда английский голос доступен.
+    if (!pickEnglishVoice(refreshSpeechVoices())) {
+      return;
+    }
+    speakWithLocalVoice(text);
+  }
+
+  function finishIntensiveAnswer(correct) {
+    const intensive = state.intensive;
+    if (intensive.phase !== "playing" || intensive.answerState) {
+      return;
+    }
+
+    clearIntensiveTimer();
+    intensive.answerState = correct ? "correct" : "wrong";
+    const word = currentIntensiveWord();
+
+    renderIntensive();
+
+    if (word) {
+      autoSpeakIntensive(word.english);
+    }
+
+    if (correct) {
+      intensiveTimer = window.setTimeout(function () {
+        intensiveTimer = null;
+        if (state.intensive.phase === "playing") {
+          advanceIntensive();
+        }
+      }, 800);
+    }
+  }
+
+  function chooseIntensiveOption(value) {
+    const intensive = state.intensive;
+    const word = currentIntensiveWord();
+    if (!word || intensive.answerState) {
+      return;
+    }
+
+    intensive.selected = value;
+    const correct =
+      intensive.stage === 1 ? word.russian : word.english;
+    finishIntensiveAnswer(normalize(value) === normalize(correct));
+  }
+
+  function addIntensiveLetter(id) {
+    const intensive = state.intensive;
+    if (intensive.answerState || intensive.build.indexOf(id) !== -1) {
+      return;
+    }
+    if (!intensive.letters.some(function (letter) { return letter.id === id; })) {
+      return;
+    }
+    intensive.build.push(id);
+    renderIntensiveStage();
+  }
+
+  function collectIntensiveBuild() {
+    return state.intensive.build
+      .map(function (id) {
+        const tile = state.intensive.letters.find(function (letter) {
+          return letter.id === id;
+        });
+        return tile ? tile.char : "";
+      })
+      .join("");
+  }
+
+  function checkIntensiveBuild() {
+    const word = currentIntensiveWord();
+    if (!word || !state.intensive.build.length || state.intensive.answerState) {
+      return;
+    }
+    const built = collectIntensiveBuild();
+    state.intensive.selected = built;
+    finishIntensiveAnswer(
+      normalizeIntensiveAnswer(built) === normalizeIntensiveAnswer(word.english)
+    );
+  }
+
+  function normalizeIntensiveAnswer(value) {
+    return cleanText(value).toLowerCase();
+  }
+
+  function checkIntensiveInput() {
+    const intensive = state.intensive;
+    const word = currentIntensiveWord();
+    if (!word || intensive.answerState) {
+      return;
+    }
+
+    const input = els.intensiveStage.querySelector(".intensive-input");
+    if (input) {
+      intensive.inputValue = input.value;
+    }
+
+    const value = intensive.inputValue;
+    if (!cleanText(value)) {
+      if (input) {
+        input.focus();
+      }
+      return;
+    }
+
+    intensive.selected = value;
+    finishIntensiveAnswer(
+      normalizeIntensiveAnswer(value) === normalizeIntensiveAnswer(word.english)
+    );
+  }
+
+  function advanceIntensive() {
+    clearIntensiveTimer();
+    const intensive = state.intensive;
+    if (intensive.phase !== "playing") {
+      return;
+    }
+
+    if (intensive.index < intensive.order.length - 1) {
+      intensive.index += 1;
+      prepareIntensiveQuestion();
+      renderIntensive();
+      return;
+    }
+
+    if (intensive.stage < INTENSIVE_METHODS.length - 1) {
+      intensive.stage += 1;
+      intensive.order = shuffleArray(intensive.words);
+      intensive.index = 0;
+      prepareIntensiveQuestion();
+      renderIntensive();
+      return;
+    }
+
+    completeIntensive();
+  }
+
+  function completeIntensive() {
+    clearIntensiveTimer();
+    state.intensive.phase = "complete";
+    renderIntensive();
+
+    intensiveTimer = window.setTimeout(function () {
+      intensiveTimer = null;
+      resetIntensive();
+    }, 2800);
+  }
+
+  function handleIntensiveStageClick(event) {
+    const intensive = state.intensive;
+    if (intensive.phase !== "playing") {
+      return;
+    }
+
+    const action = event.target.closest("[data-intensive-action]");
+    if (action) {
+      const value = action.dataset.intensiveAction;
+      if (value === "next") {
+        advanceIntensive();
+      } else if (value === "cancel-letter") {
+        if (!intensive.answerState && intensive.build.length) {
+          intensive.build.pop();
+          renderIntensiveStage();
+        }
+      } else if (value === "clear-build") {
+        if (!intensive.answerState) {
+          intensive.build = [];
+          renderIntensiveStage();
+        }
+      } else if (value === "check-build") {
+        checkIntensiveBuild();
+      } else if (value === "check-input") {
+        checkIntensiveInput();
+      }
+      return;
+    }
+
+    const option = event.target.closest("[data-intensive-option]");
+    if (option && !option.disabled) {
+      chooseIntensiveOption(option.dataset.intensiveOption);
+      return;
+    }
+
+    const letter = event.target.closest("[data-intensive-letter]");
+    if (letter && !letter.disabled) {
+      addIntensiveLetter(letter.dataset.intensiveLetter);
+    }
+  }
+
+  function handleIntensiveStageKeydown(event) {
+    if (event.key !== "Enter") {
+      return;
+    }
+    if (!event.target.classList || !event.target.classList.contains("intensive-input")) {
+      return;
+    }
+    event.preventDefault();
+    checkIntensiveInput();
+  }
+
+  function handleIntensiveStageInput(event) {
+    if (event.target.classList && event.target.classList.contains("intensive-input")) {
+      state.intensive.inputValue = event.target.value;
     }
   }
 

@@ -58,6 +58,9 @@
           Повторение
           <span id="review-badge" class="view-switch__badge" hidden aria-hidden="true"></span>
         </button>
+        <button id="view-tab-intensive" class="view-switch__tab" type="button" role="tab" data-view="intensive" aria-selected="false" aria-controls="view-intensive" tabindex="-1">
+          Интенсив
+        </button>
         <button id="view-tab-schedule" class="view-switch__tab" type="button" role="tab" data-view="schedule" aria-selected="false" aria-controls="view-schedule" tabindex="-1">
           Расписание
           <span id="schedule-badge" class="view-switch__badge" hidden aria-hidden="true"></span>
@@ -171,6 +174,56 @@
           <h3>Нет слов для повторения</h3>
           <p>Добавьте слова в разделе «Карточки» — они появятся здесь.</p>
           <button id="review-empty-action" class="btn btn--primary" type="button">Перейти к карточкам</button>
+        </div>
+      </section>
+
+      <section id="view-intensive" class="view" role="tabpanel" aria-labelledby="view-tab-intensive" hidden>
+        <div id="intensive-home" class="intensive-home">
+          <div class="panel intensive-hero">
+            <span class="intensive-hero__eyebrow">5 методик · до 20 слов</span>
+            <h2>Интенсив</h2>
+            <p class="intensive-hero__lead">
+              Прогоните случайные слова через пять методик подряд: знакомство,
+              выбор перевода, обратный выбор, сборку из букв и ручной ввод.
+              Английское слово озвучивается после ответа, чтобы не подсказывать раньше времени.
+            </p>
+            <ol class="intensive-steps" aria-label="Этапы интенсива">
+              <li class="intensive-step"><span class="intensive-step__num">1</span><span>Знакомство</span></li>
+              <li class="intensive-step"><span class="intensive-step__num">2</span><span>EN → RU</span></li>
+              <li class="intensive-step"><span class="intensive-step__num">3</span><span>RU → EN</span></li>
+              <li class="intensive-step"><span class="intensive-step__num">4</span><span>Сборка</span></li>
+              <li class="intensive-step"><span class="intensive-step__num">5</span><span>Ввод</span></li>
+            </ol>
+            <button id="intensive-start" class="btn btn--primary intensive-start" type="button">Начать</button>
+            <p id="intensive-home-note" class="intensive-home__note">Выбираем 20 случайных слов без повторов.</p>
+          </div>
+        </div>
+
+        <div id="intensive-session" class="intensive-session" hidden>
+          <div class="panel intensive-bar">
+            <div class="review-progress">
+              <div class="review-progress__head">
+                <p id="intensive-count" class="review-progress__count" aria-live="polite">Этап 1/5 • Слово 1/20</p>
+                <p id="intensive-method" class="review-progress__remaining">Знакомство</p>
+              </div>
+              <div id="intensive-progress" class="progress" role="progressbar" aria-label="Прогресс интенсива" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="intensive-progress-bar"></span>
+              </div>
+            </div>
+            <button id="intensive-reset" class="btn btn--ghost" type="button">Сброс</button>
+          </div>
+
+          <div id="intensive-stage" class="intensive-stage"></div>
+        </div>
+
+        <div id="intensive-complete" class="panel intensive-complete" hidden>
+          <div class="intensive-complete__icon" aria-hidden="true">✓</div>
+          <h2>Тренировка завершена!</h2>
+          <p id="intensive-complete-text" class="intensive-complete__text">Изучено слов: 0</p>
+          <div class="intensive-complete__actions">
+            <button id="intensive-again" class="btn btn--primary" type="button">Ещё раз</button>
+            <button id="intensive-home-btn" class="btn btn--ghost" type="button">На главный экран</button>
+          </div>
         </div>
       </section>
 
