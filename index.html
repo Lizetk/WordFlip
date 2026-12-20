@@ -71,6 +71,9 @@
         <button id="view-tab-arena" class="view-switch__tab" type="button" role="tab" data-view="arena" aria-selected="false" aria-controls="view-arena" tabindex="-1">
           Игровая арена
         </button>
+        <button id="view-tab-grammar" class="view-switch__tab" type="button" role="tab" data-view="grammar" aria-selected="false" aria-controls="view-grammar" tabindex="-1">
+          Грамматика
+        </button>
       </div>
 
       <div id="view-cards" class="view" role="tabpanel" aria-labelledby="view-tab-cards">
@@ -357,6 +360,86 @@
           <h3>Арена ждёт бойцов</h3>
           <p>Для старта нужно хотя бы одно слово в колоде. Добавьте слова — игра сама подставит заглушки, если их меньше четырёх.</p>
           <button id="arena-empty-action" class="btn btn--primary" type="button">Добавить слова</button>
+        </div>
+      </section>
+
+      <section id="view-grammar" class="view grammar-view" role="tabpanel" aria-labelledby="view-tab-grammar" hidden>
+        <div class="grammar-layout">
+          <aside class="grammar-side" aria-label="Настройки тренировки по грамматике">
+            <section class="panel grammar-controls" aria-labelledby="grammar-controls-title">
+              <div class="grammar-controls__head">
+                <p class="grammar-eyebrow">Grammar gym</p>
+                <h2 id="grammar-controls-title">Грамматика</h2>
+                <p class="grammar-controls__lead">Теория на русском, мини-тексты и разбор ошибок. 8 времён Present и Past, сравнения и орфография.</p>
+              </div>
+
+              <div class="grammar-group">
+                <p class="grammar-group__label">Раздел</p>
+                <div class="grammar-blocks" role="group" aria-label="Разделы грамматики">
+                  <button class="grammar-block" type="button" data-grammar-block="mix" aria-pressed="true">Микс</button>
+                  <button class="grammar-block" type="button" data-grammar-block="present" aria-pressed="false">Present</button>
+                  <button class="grammar-block" type="button" data-grammar-block="past" aria-pressed="false">Past</button>
+                  <button class="grammar-block" type="button" data-grammar-block="compare" aria-pressed="false">Сравнения</button>
+                  <button class="grammar-block" type="button" data-grammar-block="spelling" aria-pressed="false">Орфограммы</button>
+                </div>
+              </div>
+
+              <div class="grammar-group">
+                <p class="grammar-group__label">Тема</p>
+                <div id="grammar-topics" class="grammar-topics" role="group" aria-label="Тема грамматики"></div>
+              </div>
+
+              <div class="grammar-group">
+                <p class="grammar-group__label">Режим</p>
+                <div class="grammar-modes" role="group" aria-label="Режим тренировки">
+                  <button class="grammar-mode" type="button" data-grammar-mode="mix" aria-pressed="true">Все типы</button>
+                  <button class="grammar-mode" type="button" data-grammar-mode="choice" aria-pressed="false">Выбор в контексте</button>
+                  <button class="grammar-mode" type="button" data-grammar-mode="build" aria-pressed="false">Сборка предложения</button>
+                  <button class="grammar-mode" type="button" data-grammar-mode="text" aria-pressed="false">Мини-текст</button>
+                  <button class="grammar-mode" type="button" data-grammar-mode="spelling" aria-pressed="false">Орфограмма</button>
+                </div>
+              </div>
+
+              <label class="grammar-check" for="grammar-mistakes">
+                <input id="grammar-mistakes" type="checkbox">
+                <span>Отработать ошибки <span id="grammar-mistakes-count" class="grammar-check__count">0</span></span>
+              </label>
+
+              <details id="grammar-cheatsheet" class="grammar-cheatsheet">
+                <summary><span id="grammar-cheatsheet-label">Шпаргалка по правилу</span></summary>
+                <div id="grammar-cheatsheet-body" class="grammar-cheatsheet__body"></div>
+              </details>
+
+              <button id="grammar-theory-btn" class="btn btn--ghost grammar-theory-btn" type="button">Теория и шпаргалка</button>
+
+              <button id="grammar-reset" class="btn btn--ghost grammar-reset" type="button">Сбросить прогресс</button>
+            </section>
+          </aside>
+
+          <div class="grammar-main">
+            <section class="panel grammar-progress-panel" aria-label="Прогресс тренировки">
+              <div class="grammar-progress__top">
+                <div class="grammar-progress__title">
+                  <p id="grammar-topic-title" class="grammar-topic-title">Микс: все темы</p>
+                  <p id="grammar-topic-meta" class="grammar-topic-meta">15 тем · теория и практика</p>
+                </div>
+                <div class="grammar-statline" aria-live="polite">
+                  <span class="grammar-chip">Серия <strong id="grammar-stat-streak">0</strong></span>
+                  <span class="grammar-chip">Точность <strong id="grammar-stat-accuracy">—</strong></span>
+                  <span class="grammar-chip">Ошибки <strong id="grammar-stat-errors">0</strong></span>
+                </div>
+              </div>
+              <div class="grammar-progress__line">
+                <span id="grammar-session-label">Готов к старту</span>
+                <span id="grammar-session-meta"></span>
+              </div>
+              <div id="grammar-progress" class="progress" role="progressbar" aria-label="Прогресс грамматической тренировки" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span id="grammar-progress-bar"></span>
+              </div>
+            </section>
+
+            <div id="grammar-stage" class="grammar-stage"></div>
+          </div>
         </div>
       </section>
     </main>
