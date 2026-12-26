@@ -7988,15 +7988,68 @@
     );
   }
 
+  // Fisher–Yates shuffle: перемешиваем поверхностную копию, чтобы не менять
+  // исходные массивы вариантов из базы заданий.
+  function shuffleFisherYates(list) {
+    const result = [...list];
+    for (let index = result.length - 1; index > 0; index -= 1) {
+      const randomIndex = Math.floor(Math.random() * (index + 1));
+      const temporary = result[index];
+      result[index] = result[randomIndex];
+      result[randomIndex] = temporary;
+    }
+    return result;
+  }
+
+  // Сначала фиксируем текст и правильность варианта, затем перемешиваем список.
+  function grammarShuffleOptionList(options, answer) {
+    const items = (options || []).map(function (option) {
+      return {
+        text: option,
+        isCorrect:
+          grammarNormalizeAnswer(option) === grammarNormalizeAnswer(answer)
+      };
+    });
+    return shuffleFisherYates(items);
+  }
+
+  // Перемешивание выполняется один раз при создании текущего задания:
+  // для «Выбора в контексте» — один список, для «Мини-текста» — отдельно
+  // для каждого пропуска.
+  function grammarShuffleTaskOptions(task) {
+    if (!task) {
+      return { choiceOptions: [], textOptions: [] };
+    }
+    if (task.kind === "choice") {
+      return {
+        choiceOptions: grammarShuffleOptionList(task.options, task.answer),
+        textOptions: []
+      };
+    }
+    if (task.kind === "text") {
+      return {
+        choiceOptions: [],
+        textOptions: task.gaps.map(function (gap) {
+          return grammarShuffleOptionList(gap.options, gap.answer);
+        })
+      };
+    }
+    return { choiceOptions: [], textOptions: [] };
+  }
+
   function grammarNewCurrent(taskId) {
     const task = grammarTask(taskId);
+    const shuffled = grammarShuffleTaskOptions(task);
     return {
       id: taskId,
       status: "",
       selected: "",
       build: [],
       tokens: grammarBuildTokens(task),
-      textAnswers: {}
+      textAnswers: {},
+      // Сохранённый порядок не меняется при перерисовке после клика.
+      choiceOptions: shuffled.choiceOptions,
+      textOptions: shuffled.textOptions
     };
   }
 
@@ -8996,8 +9049,22 @@
     const current = state.grammar.current;
     const answered = Boolean(current && current.status);
     const grid = makeEl("div", "grammar-options");
+    const options =
+      current &&
+      Array.isArray(current.choiceOptions) &&
+      current.choiceOptions.length
+        ? current.choiceOptions
+        : (task.options || []).map(function (option) {
+            return {
+              text: option,
+              isCorrect:
+                grammarNormalizeAnswer(option) ===
+                grammarNormalizeAnswer(task.answer)
+            };
+          });
 
-    task.options.forEach(function (option) {
+    options.forEach(function (optionState) {
+      const option = optionState.text;
       const button = makeEl(
         "button",
         "trainer-option grammar-option",
@@ -9008,9 +9075,12 @@
 
       if (answered) {
         button.disabled = true;
-        if (normalize(option) === normalize(task.answer)) {
+        if (optionState.isCorrect) {
           button.classList.add("is-correct");
-        } else if (normalize(option) === normalize(current.selected)) {
+        } else if (
+          grammarNormalizeAnswer(option) ===
+          grammarNormalizeAnswer(current.selected)
+        ) {
           button.classList.add("is-wrong");
         } else {
           button.classList.add("is-muted");
@@ -9121,7 +9191,14 @@
       );
 
       const options = makeEl("div", "grammar-text-gap__options");
-      gap.options.forEach(function (option) {
+      const gapOptions =
+        current &&
+        Array.isArray(current.textOptions) &&
+        Array.isArray(current.textOptions[gapIndex])
+          ? current.textOptions[gapIndex]
+          : [];
+      gapOptions.forEach(function (optionState) {
+        const option = optionState.text;
         const button = makeEl(
           "button",
           "trainer-option grammar-option grammar-text-option",
@@ -9133,9 +9210,12 @@
 
         if (locked) {
           button.disabled = true;
-          if (grammarNormalizeAnswer(option) === grammarNormalizeAnswer(gap.answer)) {
+          if (optionState.isCorrect) {
             button.classList.add("is-correct");
-          } else if (grammarNormalizeAnswer(option) === grammarNormalizeAnswer(chosen)) {
+          } else if (
+            grammarNormalizeAnswer(option) ===
+            grammarNormalizeAnswer(chosen)
+          ) {
             button.classList.add("is-wrong");
           } else {
             button.classList.add("is-muted");
